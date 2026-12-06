@@ -27,7 +27,8 @@ interface QuickSearchRow {
   name: string;
   countryCode: string;
   gicsSector: string;
-  primaryListing: { localTicker: string; mic: string };
+  primaryTicker: string;
+  primaryMic: string;
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -42,13 +43,23 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     fetch('/api/pulse')
-      .then((r) => r.json() as Promise<{ etfs?: AnchorEtf[]; treemapSecurities?: QuickSearchRow[] }>)
+      .then((r) => r.json() as Promise<{ etfs?: AnchorEtf[] }>)
       .then((data) => {
         if (data.etfs) setEtfs(data.etfs);
-        if (data.treemapSecurities) setSearchRows(data.treemapSecurities);
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const timer = setTimeout(() => {
+      fetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`)
+        .then((r) => r.json() as Promise<{ hits?: QuickSearchRow[] }>)
+        .then((data) => setSearchRows(data.hits ?? []))
+        .catch(() => {});
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [searchOpen, searchQuery]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -63,13 +74,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const filteredSearch = searchQuery.trim()
-    ? searchRows.filter((s) =>
-        `${s.name} ${s.primaryListing.localTicker} ${s.shareClassFigi} ${s.countryCode} ${s.gicsSector}`
-          .toLowerCase()
-          .includes(searchQuery.trim().toLowerCase()),
-      )
-    : searchRows.slice(0, 8);
+  const filteredSearch = searchRows;
 
   const navItems = [
     { to: '/', label: t('nav.pulse'), icon: Activity, end: true },
@@ -327,12 +332,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <div>
                     <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
                       <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
-                        {row.primaryListing.localTicker}
+                        {row.primaryTicker}
                       </span>
                       {row.name}
                     </div>
                     <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                      {row.countryCode} · {row.primaryListing.mic} · {row.gicsSector}
+                      {row.countryCode} · {row.primaryMic} · {row.gicsSector}
                     </div>
                   </div>
                   <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>

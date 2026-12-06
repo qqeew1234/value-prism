@@ -5,7 +5,7 @@ import { formatMultiple, formatPct } from '@/shared/currency';
 import type { AnchorEtf, RebalancingDiff, Security } from '@/shared/types';
 
 interface EtfsResponse {
-  etfs: AnchorEtf[];
+  etfs: Array<AnchorEtf & { indexedHoldingsCount?: number }>;
   sectorBreakdownByEtf: Record<string, Array<{ sector: string; weightPct: number }>>;
   consensusHoldings: Array<Security & { primaryTicker: string; etfWeights: Array<{ etfTicker: string; weightPct: number }> }>;
   rebalancingDiffs: RebalancingDiff[];
@@ -52,6 +52,7 @@ export function EtfsPage() {
                 <th className="py-3 px-4 font-semibold">ETF / Issuer</th>
                 <th className="py-3 px-3 font-semibold">Strategy Style</th>
                 <th className="py-3 px-3 font-semibold">Market Scope</th>
+                <th className="py-3 px-3 font-semibold text-right">Indexed / Declared</th>
                 <th className="py-3 px-3 font-semibold text-right">TER</th>
                 <th className="py-3 px-3 font-semibold text-right">AUM</th>
                 <th className="py-3 px-3 font-semibold text-right">P/E</th>
@@ -83,6 +84,10 @@ export function EtfsPage() {
                   </td>
                   <td className="py-3 px-3 text-xs" style={{ color: 'var(--ink-secondary)' }}>
                     {etf.regionScope}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono-num text-xs">
+                    <span className="font-bold" style={{ color: 'var(--accent-blue)' }}>{etf.indexedHoldingsCount ?? 0}</span>
+                    <span style={{ color: 'var(--ink-muted)' }}> / {etf.holdingsCount}</span>
                   </td>
                   <td className="py-3 px-3 text-right font-mono-num">{etf.terPct.toFixed(2)}%</td>
                   <td className="py-3 px-3 text-right font-mono-num">${etf.aumBillionsUsd.toFixed(1)}B</td>

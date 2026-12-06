@@ -47,6 +47,25 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     expect(tags).toContain('sector_relative_value');
     expect(tags).toContain('deep_absolute_value');
     expect(tags).toContain('consensus_global_value');
+
+    // Official iShares CSV format with preamble lines, quoted numbers, Location & Exchange names
+    const isharesCsv = [
+      'iShares Edge MSCI World Value Factor UCITS ETF',
+      'Fund Holdings as of,"04-Dec-2026"',
+      'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',
+      'MU,"MICRON TECHNOLOGY INC",Information Technology,Equity,"891,200,000.00",13.56,"8,142,000",109.45,"United States","NASDAQ",USD,US5951121038',
+      '7203,"TOYOTA MOTOR CORP",Consumer Discretionary,Equity,"117,000,000.00",1.78,"6,200,000",2845,"Japan","Tokyo Stock Exchange",JPY,JP3633400001',
+      '005930,"SAMSUNG ELECTRONICS",Information Technology,Equity,"50,000,000.00",0.75,"1,000,000",50,"South Korea","Korea Exchange",KRW,KR7005930003',
+      'USD,"USD CASH",Cash and/or Derivatives,Cash,"10,000,000.00",0.15,"10,000,000",1,"United States","New York Stock Exchange Inc.",USD,-',
+    ].join('\n');
+
+    const parsedIshares = parseAndFilterEtfHoldingsCsv('IWVL', isharesCsv);
+    expect(parsedIshares.holdings).toHaveLength(2);
+    expect(parsedIshares.holdings[0].countryCode).toBe('US');
+    expect(parsedIshares.holdings[0].mic).toBe('XNAS');
+    expect(parsedIshares.holdings[1].countryCode).toBe('JP');
+    expect(parsedIshares.holdings[1].mic).toBe('XTKS');
+    expect(parsedIshares.audit.rejected).toBe(2);
   });
 
   it('batches OpenFIGI jobs up to 100/request and separates shareClassFigi from venueFigi', async () => {

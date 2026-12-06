@@ -1,4 +1,9 @@
-import { createAllowlistAuditor, type AllowlistAuditMetrics } from '@/shared/allowlist';
+import {
+  createAllowlistAuditor,
+  resolveCountryCodeFromName,
+  resolveMicFromExchangeName,
+  type AllowlistAuditMetrics,
+} from '@/shared/allowlist';
 import type { ValueStyleTag } from '@/shared/types';
 
 export interface RawEtfHoldingRow {
@@ -8,6 +13,9 @@ export interface RawEtfHoldingRow {
   countryCode: string;
   mic: string;
   assetClass: string;
+  gicsSector?: string;
+  currency?: string;
+  price?: number;
   weightPct: number;
   marketValueUsd: number;
   sharesHeld: number;
@@ -29,53 +37,169 @@ export interface RebalancingDiffRecord {
 }
 
 /**
- * Parses iShares / Rule 6c-11 style ETF holdings CSV rows and strictly enforces
- * the 23-country + 24-MIC developed-market equity allowlist.
+ * Official public Rule 6c-11 / UCITS holdings CSV endpoints for iShares anchor ETFs.
+ */
+export const ISHARES_PUBLIC_CSV_SOURCES: Record<string, string> = {
+  IWVL: 'https://www.ishares.com/uk/individual/en/products/270048/ishares-msci-world-value-factor-ucits-etf/1506575576011.ajax?fileType=csv&fileName=IWVL_holdings&dataType=fund',
+  EFV: 'https://www.ishares.com/us/products/239628/ishares-msci-eafe-value-etf/1467271812596.ajax?fileType=csv&fileName=EFV_holdings&dataType=fund',
+  VLUE: 'https://www.ishares.com/us/products/251616/ishares-msci-usa-value-factor-etf/1467271812596.ajax?fileType=csv&fileName=VLUE_holdings&dataType=fund',
+};
+
+/**
+ * RFC-4180 quote-safe CSV line parser (handles quoted fields containing commas like "1,234,567.89").
+ */
+export function parseCsvLine(line: string): string[] {
+  const fields: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      fields.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
+}
+
+function parseNumericCell(raw: string | undefined): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/[$,%\s,]/g, '');
+  const parsed = Number.parseFloat(cleaned);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Dual-format ETF holdings CSV parser supporting:
+ * 1) Normalized Value Prism CSV (ticker,name,isin,country_code,mic,asset_class,weight_pct,...)
+ * 2) Official iShares Rule 6c-11 / UCITS CSV (with metadata preamble lines, Location, Exchange, Weight (%), Asset Class)
+ * Strictly enforces the 23-country + 24-MIC developed-market equity allowlist.
  */
 export function parseAndFilterEtfHoldingsCsv(
   etfTicker: string,
   csvContent: string,
 ): { holdings: IngestedEtfHolding[]; audit: AllowlistAuditMetrics } {
-  const lines = csvContent
+  const rawLines = csvContent
+    .replace(/^\uFEFF/, '')
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  if (lines.length < 2) {
+  if (rawLines.length < 2) {
     return { holdings: [], audit: createAllowlistAuditor().snapshot() };
   }
 
-  const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
-  const idx = (name: string) => headers.indexOf(name);
+  // Auto-skip iShares metadata preamble until we find the actual header row
+  let headerIdx = 0;
+  for (let i = 0; i < Math.min(rawLines.length, 25); i += 1) {
+    const cols = parseCsvLine(rawLines[i]).map((h) => h.toLowerCase());
+    if (cols.includes('ticker') && cols.includes('name')) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  const headers = parseCsvLine(rawLines[headerIdx]).map((h) => h.toLowerCase());
+  const findCol = (...candidates: string[]) => {
+    for (const c of candidates) {
+      const i = headers.indexOf(c);
+      if (i !== -1) return i;
+    }
+    return -1;
+  };
+
+  const tickerCol = findCol('ticker', 'issuer ticker');
+  const nameCol = findCol('name');
+  const isinCol = findCol('isin');
+  const countryCol = findCol('country_code', 'location', 'country');
+  const micCol = findCol('mic', 'exchange');
+  const assetClassCol = findCol('asset_class', 'asset class');
+  const sectorCol = findCol('gics_sector', 'sector');
+  const currencyCol = findCol('currency', 'market currency');
+  const priceCol = findCol('price');
+  const weightCol = findCol('weight_pct', 'weight (%)', 'weight');
+  const mvCol = findCol('market_value_usd', 'market value');
+  const sharesCol = findCol('shares_held', 'quantity', 'shares');
 
   const auditor = createAllowlistAuditor();
   const holdings: IngestedEtfHolding[] = [];
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
-    const countryCode = cols[idx('country_code')] ?? '';
-    const mic = cols[idx('mic')] ?? '';
-    const assetClass = cols[idx('asset_class')] ?? 'EQUITY';
-    const ticker = cols[idx('ticker')] ?? '';
+  for (let i = headerIdx + 1; i < rawLines.length; i += 1) {
+    const cols = parseCsvLine(rawLines[i]);
+    if (cols.length < 3) continue;
+
+    const ticker = (tickerCol >= 0 ? cols[tickerCol] : '') ?? '';
+    const name = (nameCol >= 0 ? cols[nameCol] : '') ?? ticker;
+    if (!ticker || ticker === '-' || name.toLowerCase().startsWith('the content contained')) {
+      continue;
+    }
+
+    const rawCountry = (countryCol >= 0 ? cols[countryCol] : '') ?? '';
+    const rawMic = (micCol >= 0 ? cols[micCol] : '') ?? '';
+    const rawAssetClass = (assetClassCol >= 0 ? cols[assetClassCol] : 'EQUITY') ?? 'EQUITY';
+
+    const countryCode = resolveCountryCodeFromName(rawCountry);
+    const mic = resolveMicFromExchangeName(rawMic);
+    const assetClass = rawAssetClass.trim().toUpperCase();
 
     const check = auditor.validate({ symbol: ticker, countryCode, mic, assetClass });
     if (!check.allowed) continue;
 
+    const isin = ((isinCol >= 0 ? cols[isinCol] : '') || `SYN-${countryCode}-${mic}-${ticker}`).toUpperCase();
+
     holdings.push({
       etfTicker: etfTicker.toUpperCase(),
       ticker,
-      name: cols[idx('name')] ?? ticker,
-      isin: cols[idx('isin')] ?? '',
-      countryCode: countryCode.toUpperCase(),
-      mic: mic.toUpperCase(),
-      assetClass: assetClass.toUpperCase(),
-      weightPct: Number.parseFloat(cols[idx('weight_pct')] ?? '0') || 0,
-      marketValueUsd: Number.parseFloat(cols[idx('market_value_usd')] ?? '0') || 0,
-      sharesHeld: Number.parseInt(cols[idx('shares_held')] ?? '0', 10) || 0,
+      name,
+      isin,
+      countryCode,
+      mic,
+      assetClass,
+      gicsSector: sectorCol >= 0 ? cols[sectorCol] || undefined : undefined,
+      currency: currencyCol >= 0 ? cols[currencyCol] || undefined : undefined,
+      price: priceCol >= 0 ? parseNumericCell(cols[priceCol]) || undefined : undefined,
+      weightPct: parseNumericCell(weightCol >= 0 ? cols[weightCol] : undefined),
+      marketValueUsd: parseNumericCell(mvCol >= 0 ? cols[mvCol] : undefined),
+      sharesHeld: Math.round(parseNumericCell(sharesCol >= 0 ? cols[sharesCol] : undefined)),
     });
   }
 
   return { holdings, audit: auditor.snapshot() };
+}
+
+export async function fetchEtfHoldingsCsv(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 6000,
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      headers: {
+        'User-Agent': 'ValuePrism/1.0 (+https://valueprism.app)',
+        Accept: 'text/csv,text/plain,*/*',
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`ETF holdings CSV HTTP ${res.status}`);
+    }
+    return await res.text();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

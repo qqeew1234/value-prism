@@ -251,6 +251,7 @@ export interface DailyBriefing {
 }
 
 export type SyncStage =
+  | 'etf_holdings'
   | 'fx_ecb'
   | 'quotes'
   | 'filings'

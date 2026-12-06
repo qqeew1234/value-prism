@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateDevelopedEquity } from '@/shared/allowlist';
-import { SEED_LISTINGS, SEED_SECURITIES } from '@/worker/db/seedData';
+import { ALLOWED_COUNTRY_CODES, validateDevelopedEquity } from '@/shared/allowlist';
+import { SEED_HOLDINGS, SEED_LISTINGS, SEED_SECURITIES } from '@/worker/db/seedData';
 
 function collectFiles(dir: string, exts: string[]): string[] {
   const results: string[] = [];
@@ -49,15 +49,25 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     }
   });
 
-  it('ensures 100% of seeded securities & listings pass the 23-country + 24-MIC allowlist', () => {
-    expect(SEED_SECURITIES.length).toBeGreaterThanOrEqual(20);
+  it('ensures 100% of seeded securities pass allowlist, cover all 23 developed markets, and AVDV holds small-cap value', () => {
+    expect(SEED_SECURITIES.length).toBeGreaterThanOrEqual(45);
+    const coveredCountries = new Set<string>();
     for (const sec of SEED_SECURITIES) {
+      coveredCountries.add(sec.countryCode);
       const listings = SEED_LISTINGS.filter((l) => l.securityId === sec.id);
       expect(listings.length).toBeGreaterThan(0);
       for (const l of listings) {
         const res = validateDevelopedEquity({ countryCode: sec.countryCode, mic: l.mic, assetClass: 'EQUITY' });
         expect(res.allowed, `${sec.name} (${sec.countryCode}/${l.mic}) failed allowlist`).toBe(true);
       }
+    }
+    expect(coveredCountries.size).toBe(ALLOWED_COUNTRY_CODES.length);
+
+    const avdvSecIds = SEED_HOLDINGS.filter((h) => h.etfTicker === 'AVDV').map((h) => h.securityId);
+    expect(avdvSecIds.length).toBeGreaterThanOrEqual(10);
+    for (const sid of avdvSecIds) {
+      const sec = SEED_SECURITIES.find((s) => s.id === sid)!;
+      expect(sec.marketCapUsdBillions, `AVDV holding ${sec.name} should be small/mid cap`).toBeLessThanOrEqual(15);
     }
   });
 

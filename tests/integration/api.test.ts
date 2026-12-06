@@ -9,10 +9,11 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       status: string;
-      universeAudit: { totalSecurities: number; nonAllowlistedCount: number };
+      universeAudit: { totalSecurities: number; nonAllowlistedCount: number; countriesCovered: number };
     };
     expect(body.status).toBe('ok');
-    expect(body.universeAudit.totalSecurities).toBe(24);
+    expect(body.universeAudit.totalSecurities).toBe(45);
+    expect(body.universeAudit.countriesCovered).toBe(23);
     expect(body.universeAudit.nonAllowlistedCount).toBe(0);
   });
 
@@ -27,8 +28,19 @@ describe('Value Prism Hono Edge API Integration', () => {
     };
     expect(body.etfs).toHaveLength(7);
     expect(body.exchangeSessions).toHaveLength(6);
-    expect(body.treemapSecurities).toHaveLength(24);
+    expect(body.treemapSecurities).toHaveLength(45);
     expect(body.briefing.aiProvenance.regulation).toBe('EU_AI_ACT_ART_50');
+  });
+
+  it('GET /api/search finds developed equities by name, ticker, or FIGI', async () => {
+    const res = await app.request('/api/search?q=toyota');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { hits: Array<{ primaryTicker: string; countryCode: string }> };
+    expect(body.hits.some((h) => h.primaryTicker === '7203' && h.countryCode === 'JP')).toBe(true);
+
+    const figiRes = await app.request('/api/search?q=BBG001S5V8V9');
+    const figiBody = (await figiRes.json()) as { hits: Array<{ shareClassFigi: string }> };
+    expect(figiBody.hits[0]?.shareClassFigi).toBe('BBG001S5V8V9');
   });
 
   it('GET /api/screener filters by country, F-Score, and converts GBX to USD', async () => {
@@ -120,7 +132,7 @@ describe('Value Prism Hono Edge API Integration', () => {
       adapters: Record<string, string>;
     };
     expect(statusBody.cronSchedule).toBe('0 6 * * 1-5');
-    expect(statusBody.stages).toHaveLength(6);
+    expect(statusBody.stages).toHaveLength(7);
 
     // Protected mode: reject missing/wrong token with 401
     const unauthRes = await app.request(

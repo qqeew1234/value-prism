@@ -89,7 +89,7 @@ describe('6-Stage Daily Batch Sync Orchestrator', () => {
 
     expect(record.status).toBe('completed');
     expect(record.fxUpdated).toBeGreaterThanOrEqual(10);
-    expect(record.quotesUpdated).toBeGreaterThanOrEqual(24);
+    expect(record.quotesUpdated).toBeGreaterThanOrEqual(45);
     expect(record.filingsUpserted).toBe(1);
     expect(record.newsIngested).toBe(4);
     expect(record.allowlistRejected).toBe(1);
@@ -97,8 +97,30 @@ describe('6-Stage Daily Batch Sync Orchestrator', () => {
     expect(record.newsClustersUpserted).toBe(1); // art-1 + art-2 merged via cosine >= 0.86
     expect(record.reportsRefreshed).toBe(2);
     expect(record.briefingsUpdated).toBe(1);
-    expect(record.stepSummary).toHaveLength(6);
+    expect(record.stepSummary).toHaveLength(7);
     expect(await cache.get('sync:latest')).toBeTruthy();
+  });
+
+  it('ingests iShares holdings CSV in etf_holdings stage and rejects emerging-market rows', async () => {
+    const csv = [
+      'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',
+      'INGA,"ING GROEP NV",Financials,Equity,"85,000,000.00",1.85,"5,500,000",15.42,"Netherlands","Euronext Amsterdam",EUR,NL0011821202',
+      'BABA,"ALIBABA GROUP",Consumer Discretionary,Equity,"20,000,000.00",0.40,"200,000",100,"China","Shanghai Stock Exchange",CNY,KYG017191142',
+    ].join('\n');
+
+    const record = await runDailyUniverseSync({
+      env: {},
+      triggerSource: 'manual_api',
+      stages: ['etf_holdings'],
+      syntheticHoldingsCsvByEtf: { IWVL: csv },
+      cacheOverride: new InMemoryCacheStore(),
+    });
+
+    expect(record.status).toBe('completed');
+    expect(record.allowlistRejected).toBe(1);
+    expect(record.stepSummary[0].stage).toBe('etf_holdings');
+    expect(record.stepSummary[0].status).toBe('ok');
+    expect(record.stepSummary[0].count).toBe(1);
   });
 
   it('degrades gracefully to partial status when one upstream stage throws', async () => {

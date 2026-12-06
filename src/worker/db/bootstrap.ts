@@ -91,7 +91,58 @@ const INIT_STATEMENTS: string[] = [
     briefings_updated INTEGER NOT NULL DEFAULT 0, reports_refreshed INTEGER NOT NULL DEFAULT 0,
     allowlist_rejected INTEGER NOT NULL DEFAULT 0, step_summary_json TEXT NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_securities_screener_rank ON securities(etf_overlap_count DESC, piotroski_f_score DESC, market_cap_usd_billions DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_securities_valuation ON securities(fwd_pe ASC, pb_ratio ASC, shareholder_yield_pct DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_holdings_etf_date ON etf_holding_snapshots(etf_ticker, as_of_date DESC, weight_pct DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_listings_ticker ON exchange_listings(local_ticker COLLATE NOCASE)`,
+  `CREATE VIRTUAL TABLE IF NOT EXISTS securities_fts USING fts5(
+    security_id UNINDEXED, share_class_figi, isin, name, tickers, country_code, gics_sector, gics_industry,
+    tokenize='unicode61'
+  )`,
 ];
+
+export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {
+  const { results: secRows } = await db
+    .prepare('SELECT id, share_class_figi, isin, name, country_code, gics_sector, gics_industry FROM securities')
+    .all<Record<string, unknown>>();
+  const { results: lstRows } = await db
+    .prepare('SELECT security_id, local_ticker, mic FROM exchange_listings')
+    .all<Record<string, unknown>>();
+
+  const tickersBySec = new Map<string, string[]>();
+  for (const l of lstRows) {
+    const sid = String(l.security_id);
+    const arr = tickersBySec.get(sid) ?? [];
+    arr.push(`${String(l.local_ticker)} ${String(l.mic)}`);
+    tickersBySec.set(sid, arr);
+  }
+
+  await db.prepare('DELETE FROM securities_fts').run();
+  const stmts = secRows.map((s) => {
+    const sid = String(s.id);
+    const tickers = (tickersBySec.get(sid) ?? []).join(' ');
+    return db
+      .prepare(
+        `INSERT INTO securities_fts (security_id, share_class_figi, isin, name, tickers, country_code, gics_sector, gics_industry)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        sid,
+        String(s.share_class_figi),
+        String(s.isin),
+        String(s.name),
+        tickers,
+        String(s.country_code),
+        String(s.gics_sector),
+        String(s.gics_industry),
+      );
+  });
+
+  for (let i = 0; i < stmts.length; i += 50) {
+    await db.batch(stmts.slice(i, i + 50));
+  }
+  return secRows.length;
+}
 
 /**
  * Idempotently ensures D1 tables exist and seeds Value Prism reference fixtures if empty.
@@ -100,8 +151,12 @@ const INIT_STATEMENTS: string[] = [
 export async function ensureDatabaseReady(db: D1Database): Promise<void> {
   await db.batch(INIT_STATEMENTS.map((sql) => db.prepare(sql)));
 
-  const existing = await db.prepare('SELECT COUNT(*) as cnt FROM anchor_etfs').first<{ cnt: number }>();
-  if (existing && existing.cnt >= SEED_ANCHOR_ETFS.length) {
+  const existing = await db.prepare('SELECT COUNT(*) as cnt FROM securities').first<{ cnt: number }>();
+  const ftsExisting = await db.prepare('SELECT COUNT(*) as cnt FROM securities_fts').first<{ cnt: number }>();
+  if (existing && existing.cnt >= SEED_SECURITIES.length) {
+    if (!ftsExisting || ftsExisting.cnt < existing.cnt) {
+      await rebuildFtsSearchIndex(db);
+    }
     return;
   }
 
@@ -266,6 +321,13 @@ export async function ensureDatabaseReady(db: D1Database): Promise<void> {
   for (let i = 0; i < stmts.length; i += chunkSize) {
     await db.batch(stmts.slice(i, i + chunkSize));
   }
+
+  // Remove stale mega-cap AVDV holdings if upgrading from earlier 24-stock seed
+  await db
+    .prepare("DELETE FROM etf_holding_snapshots WHERE etf_ticker = 'AVDV' AND security_id IN ('sec-8058', 'sec-bas', 'sec-mbg')")
+    .run();
+
+  await rebuildFtsSearchIndex(db);
 }
 
 /**

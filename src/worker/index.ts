@@ -31,9 +31,20 @@ export interface Env {
 
 const SyncJobBodySchema = z.object({
   stages: z
-    .array(z.enum(['fx_ecb', 'quotes', 'filings', 'news_gemini', 'value_trap_refresh', 'daily_briefing']))
+    .array(
+      z.enum([
+        'etf_holdings',
+        'fx_ecb',
+        'quotes',
+        'filings',
+        'news_gemini',
+        'value_trap_refresh',
+        'daily_briefing',
+      ]),
+    )
     .optional(),
   maxReportsRefresh: z.number().int().min(1).max(10).default(3),
+  enableLiveEtfCsvFetch: z.boolean().default(false),
 });
 
 async function verifySyncTokenConstantTime(provided: string | undefined, expected: string): Promise<boolean> {
@@ -78,6 +89,13 @@ const ScreenerParamsSchema = z.object({
     .default('marketCapUsdBillions'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
   q: z.string().max(80).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const SearchParamsSchema = z.object({
+  q: z.string().max(80).default(''),
+  limit: z.coerce.number().int().min(1).max(50).default(12),
 });
 
 const BarsParamsSchema = z.object({
@@ -202,12 +220,32 @@ export function createApp() {
           .sort((a, b) => b.weightPct - a.weightPct),
       }));
 
+    const etfsWithCounts = etfs.map((etf) => ({
+      ...etf,
+      indexedHoldingsCount: holdings.filter((h) => h.etfTicker === etf.ticker).length,
+    }));
+
     return c.json({
-      etfs,
+      etfs: etfsWithCounts,
       sectorBreakdownByEtf,
       consensusHoldings,
       rebalancingDiffs: diffs,
       universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+    });
+  });
+
+  app.get('/api/search', async (c) => {
+    const parsed = SearchParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid search parameters', issues: parsed.error.issues }, 400);
+    }
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const hits = await repo.searchSecurities(parsed.data.q, parsed.data.limit);
+    return c.json({
+      query: parsed.data.q,
+      count: hits.length,
+      engine: c.env?.DB ? 'd1-fts5' : 'in-memory',
+      hits,
     });
   });
 
@@ -221,7 +259,7 @@ export function createApp() {
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const fx = await fetchEcbFxRates(cache);
 
-    const rows = await repo.getScreenerRows(
+    const allRows = await repo.getScreenerRows(
       {
         countries: p.countries ? p.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
         etfs: p.etfs ? p.etfs.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
@@ -240,11 +278,16 @@ export function createApp() {
       fx.rates,
     );
 
+    const pagedRows = allRows.slice(p.offset, p.offset + p.limit);
+
     return c.json({
-      count: rows.length,
+      count: pagedRows.length,
+      totalCount: allRows.length,
+      limit: p.limit,
+      offset: p.offset,
       currency: p.currency,
       fx,
-      rows,
+      rows: pagedRows,
     });
   });
 
@@ -446,6 +489,7 @@ export function createApp() {
       stages: ALL_SYNC_STAGES,
       tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
       adapters: {
+        etfHoldings: 'ishares-csv-fts5',
         fx: 'frankfurter-ecb-live',
         marketData: provider.providerName,
         news: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
@@ -479,6 +523,7 @@ export function createApp() {
       triggerSource: 'manual_api',
       stages: parsed.data.stages,
       maxReportsRefresh: parsed.data.maxReportsRefresh,
+      enableLiveEtfCsvFetch: parsed.data.enableLiveEtfCsvFetch,
     });
 
     return c.json(result);

@@ -6,7 +6,10 @@ import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currenc
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
 
-const COUNTRIES = ['US', 'CA', 'GB', 'FR', 'DE', 'CH', 'JP', 'AU'];
+import { ALLOWED_COUNTRY_CODES } from '@/shared/allowlist';
+
+const COUNTRIES = [...ALLOWED_COUNTRY_CODES];
+const PAGE_SIZE = 25;
 const ANCHOR_ETFS = ['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV'];
 const VALUE_STYLES: Array<{ id: ValueStyleTag; label: string }> = [
   { id: 'sector_relative_value', label: 'Sector-Relative' },
@@ -40,8 +43,14 @@ export function ScreenerPage() {
   const [sortBy, setSortBy] = useState<string>('marketCapUsdBillions');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [q, setQ] = useState('');
+  const [page, setPage] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
   const [rows, setRows] = useState<ScreenerRow[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setPage(0);
+  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q]);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -54,14 +63,19 @@ export function ScreenerPage() {
     params.set('currency', currency);
     params.set('sortBy', sortBy);
     params.set('sortDir', sortDir);
+    params.set('limit', String(PAGE_SIZE));
+    params.set('offset', String(page * PAGE_SIZE));
     if (q.trim()) params.set('q', q.trim());
 
     setLoading(true);
     fetch(`/api/screener?${params.toString()}`)
-      .then((r) => r.json() as Promise<{ rows?: ScreenerRow[] }>)
-      .then((data) => setRows(data.rows ?? []))
+      .then((r) => r.json() as Promise<{ rows?: ScreenerRow[]; totalCount?: number }>)
+      .then((data) => {
+        setRows(data.rows ?? []);
+        setTotalCount(data.totalCount ?? (data.rows?.length ?? 0));
+      })
       .finally(() => setLoading(false));
-  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q]);
+  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, page]);
 
   const toggleItem = <T extends string>(list: T[], item: T, setter: (next: T[]) => void) => {
     setter(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -331,11 +345,34 @@ export function ScreenerPage() {
         className="rounded-xl border overflow-hidden"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
       >
-        <div className="px-4 py-3 border-b flex items-center justify-between text-xs" style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
+        <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 text-xs" style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
           <span>
-            Showing <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{rows.length}</strong> developed-market value equities
+            Showing <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{rows.length}</strong> of{' '}
+            <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{totalCount}</strong> developed-market value equities (23 MSCI World markets)
           </span>
-          <span>GBX (London pence) prices automatically normalized ÷100 for USD & ratio consistency</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+            >
+              Prev
+            </button>
+            <span className="font-mono-num">
+              Page {page + 1} / {Math.max(1, Math.ceil(totalCount / PAGE_SIZE))}
+            </span>
+            <button
+              type="button"
+              disabled={(page + 1) * PAGE_SIZE >= totalCount}
+              onClick={() => setPage((p) => p + 1)}
+              className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
+              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+            >
+              Next
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">

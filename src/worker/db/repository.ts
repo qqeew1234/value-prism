@@ -20,7 +20,8 @@ import type {
   ValueStyleTag,
   ValueTrapReport,
 } from '@/shared/types';
-import { ensureBarsForListing, ensureDatabaseReady } from './bootstrap';
+import { ensureBarsForListing, ensureDatabaseReady, rebuildFtsSearchIndex } from './bootstrap';
+import { classifyValueStyleTags } from '@/worker/services/universe/etfHoldingsIngestor';
 import {
   SEED_ANCHOR_ETFS,
   SEED_DAILY_BRIEFINGS,
@@ -49,6 +50,21 @@ export interface ScreenerQuery {
   sortBy?: 'marketCapUsdBillions' | 'fwdPe' | 'pbRatio' | 'evToCfo' | 'fcfYieldPct' | 'shareholderYieldPct' | 'piotroskiFScore' | 'etfOverlapCount' | 'dayChangePct';
   sortDir?: 'asc' | 'desc';
   q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SearchHit {
+  securityId: string;
+  shareClassFigi: string;
+  isin: string;
+  name: string;
+  countryCode: string;
+  gicsSector: string;
+  primaryTicker: string;
+  primaryMic: string;
+  etfOverlapCount: number;
+  piotroskiFScore: number;
 }
 
 export interface ScreenerRow extends Security {
@@ -469,10 +485,12 @@ export class ValuePrismRepository {
     return { listing, bars, markers: uniqueMarkers };
   }
 
-  async auditAllowlistCompliance(): Promise<{ totalSecurities: number; nonAllowlistedCount: number }> {
+  async auditAllowlistCompliance(): Promise<{ totalSecurities: number; nonAllowlistedCount: number; countriesCovered: number; ftsIndexedCount: number }> {
     const [securities, listings] = await Promise.all([this.getAllSecurities(), this.getAllListings()]);
     let nonAllowlistedCount = 0;
+    const countries = new Set<string>();
     for (const sec of securities) {
+      countries.add(sec.countryCode);
       const secListings = listings.filter((l) => l.securityId === sec.id);
       for (const l of secListings) {
         if (!validateDevelopedEquity({ countryCode: sec.countryCode, mic: l.mic, assetClass: 'EQUITY' }).allowed) {
@@ -480,7 +498,212 @@ export class ValuePrismRepository {
         }
       }
     }
-    return { totalSecurities: securities.length, nonAllowlistedCount };
+    let ftsIndexedCount = securities.length;
+    if (this.db) {
+      await this.init();
+      const row = await this.db.prepare('SELECT COUNT(*) as cnt FROM securities_fts').first<{ cnt: number }>();
+      ftsIndexedCount = row?.cnt ?? 0;
+    }
+    return {
+      totalSecurities: securities.length,
+      nonAllowlistedCount,
+      countriesCovered: countries.size,
+      ftsIndexedCount,
+    };
+  }
+
+  async rebuildSearchIndex(): Promise<number> {
+    if (!this.db) return SEED_SECURITIES.length;
+    await this.init();
+    return rebuildFtsSearchIndex(this.db);
+  }
+
+  async searchSecurities(query: string, limit = 12): Promise<SearchHit[]> {
+    const trimmed = query.trim();
+    const [securities, listings] = await Promise.all([this.getAllSecurities(), this.getAllListings()]);
+    const primaryBySec = new Map<string, ExchangeListing>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryBySec.has(l.securityId)) {
+        primaryBySec.set(l.securityId, l);
+      }
+    }
+
+    if (!trimmed) {
+      return securities.slice(0, limit).map((s) => {
+        const p = primaryBySec.get(s.id);
+        return {
+          securityId: s.id,
+          shareClassFigi: s.shareClassFigi,
+          isin: s.isin,
+          name: s.name,
+          countryCode: s.countryCode,
+          gicsSector: s.gicsSector,
+          primaryTicker: p?.localTicker ?? '',
+          primaryMic: p?.mic ?? '',
+          etfOverlapCount: s.etfOverlapCount,
+          piotroskiFScore: s.piotroskiFScore,
+        };
+      });
+    }
+
+    if (this.db) {
+      await this.init();
+      const tokens = trimmed.split(/[^a-zA-Z0-9]+/).filter(Boolean);
+      if (tokens.length > 0) {
+        const ftsExpr = tokens.map((tok) => `"${tok}"*`).join(' AND ');
+        const { results } = await this.db
+          .prepare('SELECT security_id FROM securities_fts WHERE securities_fts MATCH ? LIMIT ?')
+          .bind(ftsExpr, limit)
+          .all<{ security_id: string }>();
+
+        const secMap = new Map(securities.map((s) => [s.id, s]));
+        return results
+          .map((r) => secMap.get(r.security_id))
+          .filter((s): s is Security => Boolean(s))
+          .map((s) => {
+            const p = primaryBySec.get(s.id);
+            return {
+              securityId: s.id,
+              shareClassFigi: s.shareClassFigi,
+              isin: s.isin,
+              name: s.name,
+              countryCode: s.countryCode,
+              gicsSector: s.gicsSector,
+              primaryTicker: p?.localTicker ?? '',
+              primaryMic: p?.mic ?? '',
+              etfOverlapCount: s.etfOverlapCount,
+              piotroskiFScore: s.piotroskiFScore,
+            };
+          });
+      }
+    }
+
+    const needle = trimmed.toLowerCase();
+    return securities
+      .filter((s) => {
+        const p = primaryBySec.get(s.id);
+        const hay = `${s.name} ${s.shareClassFigi} ${s.isin} ${s.countryCode} ${s.gicsSector} ${s.gicsIndustry} ${p?.localTicker ?? ''} ${p?.mic ?? ''}`.toLowerCase();
+        return hay.includes(needle);
+      })
+      .slice(0, limit)
+      .map((s) => {
+        const p = primaryBySec.get(s.id);
+        return {
+          securityId: s.id,
+          shareClassFigi: s.shareClassFigi,
+          isin: s.isin,
+          name: s.name,
+          countryCode: s.countryCode,
+          gicsSector: s.gicsSector,
+          primaryTicker: p?.localTicker ?? '',
+          primaryMic: p?.mic ?? '',
+          etfOverlapCount: s.etfOverlapCount,
+          piotroskiFScore: s.piotroskiFScore,
+        };
+      });
+  }
+
+  async upsertUniverseHoldingsSnapshot(params: {
+    etfTicker: string;
+    asOfDate: string;
+    newSecurities: Security[];
+    newListings: ExchangeListing[];
+    holdings: EtfHoldingSnapshot[];
+    diffs: RebalancingDiff[];
+  }): Promise<{ holdingsUpserted: number; diffsInserted: number }> {
+    if (!this.db) {
+      return { holdingsUpserted: params.holdings.length, diffsInserted: params.diffs.length };
+    }
+    await this.init();
+
+    const stmts: D1PreparedStatement[] = [];
+    for (const sec of params.newSecurities) {
+      stmts.push(
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO securities (id, share_class_figi, isin, name, country_code, region, gics_sector, gics_industry, etf_overlap_count, value_style_tags_json, piotroski_f_score, piotroski_signals_json, fwd_pe, pb_ratio, ev_to_cfo, fcf_yield_pct, dividend_yield_pct, buyback_yield_pct, shareholder_yield_pct, market_cap_usd_billions, day_change_pct, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            sec.id, sec.shareClassFigi, sec.isin, sec.name, sec.countryCode, sec.region,
+            sec.gicsSector, sec.gicsIndustry, sec.etfOverlapCount, JSON.stringify(sec.valueStyleTags),
+            sec.piotroskiFScore, JSON.stringify(sec.piotroskiSignals), sec.fwdPe, sec.pbRatio,
+            sec.evToCfo, sec.fcfYieldPct, sec.dividendYieldPct, sec.buybackYieldPct,
+            sec.shareholderYieldPct, sec.marketCapUsdBillions, sec.dayChangePct, sec.updatedAt,
+          ),
+      );
+    }
+
+    for (const lst of params.newListings) {
+      stmts.push(
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO exchange_listings (id, security_id, mic, exchange_name, local_ticker, currency, iana_timezone, is_primary, delay_type, last_price, day_change_pct)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            lst.id, lst.securityId, lst.mic, lst.exchangeName, lst.localTicker,
+            lst.currency, lst.ianaTimezone, lst.isPrimary ? 1 : 0, lst.delayType,
+            lst.lastPrice, lst.dayChangePct,
+          ),
+      );
+    }
+
+    for (const h of params.holdings) {
+      stmts.push(
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO etf_holding_snapshots (id, etf_ticker, security_id, as_of_date, weight_pct, market_value_usd_millions, shares_held)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(h.id, h.etfTicker, h.securityId, h.asOfDate, h.weightPct, h.marketValueUsdMillions, h.sharesHeld),
+      );
+    }
+
+    for (const d of params.diffs) {
+      stmts.push(
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO rebalancing_diffs (id, etf_ticker, security_id, security_name, share_class_figi, primary_ticker, detected_date, change_type, previous_weight_pct, new_weight_pct, weight_delta_pct, event_cycle)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            d.id, d.etfTicker, d.securityId, d.securityName, d.shareClassFigi, d.primaryTicker,
+            d.detectedDate, d.changeType, d.previousWeightPct, d.newWeightPct, d.weightDeltaPct, d.eventCycle,
+          ),
+      );
+    }
+
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
+
+    // Recalculate etf_overlap_count & value_style_tags_json across all holdings
+    const { results: allH } = await this.db
+      .prepare('SELECT DISTINCT security_id, etf_ticker FROM etf_holding_snapshots')
+      .all<{ security_id: string; etf_ticker: string }>();
+    const etfsBySec = new Map<string, string[]>();
+    for (const row of allH) {
+      const list = etfsBySec.get(row.security_id) ?? [];
+      list.push(row.etf_ticker);
+      etfsBySec.set(row.security_id, list);
+    }
+    const updateStmts = Array.from(etfsBySec.entries()).map(([secId, tickers]) =>
+      this.db!
+        .prepare('UPDATE securities SET etf_overlap_count = ?, value_style_tags_json = ? WHERE id = ?')
+        .bind(tickers.length, JSON.stringify(classifyValueStyleTags(tickers)), secId),
+    );
+    for (let i = 0; i < updateStmts.length; i += 50) {
+      await this.db.batch(updateStmts.slice(i, i + 50));
+    }
+
+    await this.db
+      .prepare('UPDATE anchor_etfs SET last_synced_at = ? WHERE ticker = ?')
+      .bind(new Date().toISOString(), params.etfTicker)
+      .run();
+
+    await rebuildFtsSearchIndex(this.db);
+    return { holdingsUpserted: params.holdings.length, diffsInserted: params.diffs.length };
   }
 
   async upsertFxRates(rates: FxRate[]): Promise<number> {
