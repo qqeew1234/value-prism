@@ -552,7 +552,7 @@ export class ValuePrismRepository {
       if (tokens.length > 0) {
         const ftsExpr = tokens.map((tok) => `"${tok}"*`).join(' AND ');
         const { results } = await this.db
-          .prepare('SELECT security_id FROM securities_fts WHERE securities_fts MATCH ? LIMIT ?')
+          .prepare('SELECT DISTINCT security_id FROM securities_fts WHERE securities_fts MATCH ? LIMIT ?')
           .bind(ftsExpr, limit)
           .all<{ security_id: string }>();
 

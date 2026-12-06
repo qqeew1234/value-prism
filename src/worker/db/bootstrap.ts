@@ -117,8 +117,7 @@ export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {
     tickersBySec.set(sid, arr);
   }
 
-  await db.prepare('DELETE FROM securities_fts').run();
-  const stmts = secRows.map((s) => {
+  const insertStmts = secRows.map((s) => {
     const sid = String(s.id);
     const tickers = (tickersBySec.get(sid) ?? []).join(' ');
     return db
@@ -138,8 +137,11 @@ export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {
       );
   });
 
-  for (let i = 0; i < stmts.length; i += 50) {
-    await db.batch(stmts.slice(i, i + 50));
+  // Execute DELETE + first batch atomically in a single D1 transaction to prevent concurrent duplicate FTS rows
+  const firstChunk = [db.prepare('DELETE FROM securities_fts'), ...insertStmts.slice(0, 50)];
+  await db.batch(firstChunk);
+  for (let i = 50; i < insertStmts.length; i += 50) {
+    await db.batch(insertStmts.slice(i, i + 50));
   }
   return secRows.length;
 }
