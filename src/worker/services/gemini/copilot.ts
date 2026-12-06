@@ -18,6 +18,33 @@ export const COPILOT_TOOL_DECLARATIONS = [
   { type: 'function' as const, name: 'getPeerMultiples', description: 'Return developed-market GICS sector peer valuation multiples.' },
 ];
 
+const STATIC_METHODOLOGY_REFERENCE_BLOCK = [
+  '=== VALUE_PRISM_STATIC_METHODOLOGY_REFERENCE ===',
+  '1. MSCI Enhanced Value Methodology (IWVL, XDEV, VLUE): Sector-relative z-score standardization across 3 inverse valuation ratios (Forward P/E, Price/Book, EV/CFO; GICS Financials Sector 40 uses Forward P/E and Price/Book only), equal-weighted, winsorized at +/-3.0, rebalanced semi-annually at end of May and November.',
+  '2. Deep Absolute Value Methodology (DFIV, EFV): Unconstrained or lightly sector-bounded exposure favoring low absolute multiples across Western Europe, Japan, Canada, Australia, and Developed Asia-Pacific.',
+  '3. International Small-Cap Value (AVDV): Systematic tilt toward smaller-capitalization developed ex-US equities combining low valuation multiples with higher operating profitability.',
+  '4. Cap-Weighted US Large Value (VTV): CRSP US Large Cap Value index tracking mega- and large-cap US value franchises.',
+  '5. Piotroski F-Score (0-9): Profitability (ROA>0, CFO>0, dROA>0, Accrual CFO>NI), Leverage/Liquidity (dLeverage<=0, dCurrentRatio>0, No Share Dilution), Operating Efficiency (dGrossMargin>0, dAssetTurnover>0). Scores >=7 indicate financially resilient value; <=4 flag elevated value-trap risk.',
+  '6. Global Regulatory Filings Governance: SEC EDGAR (10-K/10-Q/8-K/20-F/6-K/Form 4 executive cluster buying >=3 officers in 30 days, XBRL time series ordered by end date), Japan FSA EDINET v2 (120 Annual, 160 Semi-Annual, 180 Extraordinary, 220 Monthly Buyback Status, 240/270 Tender Offer, 350/360 Large Shareholding >5%), UK LSE RNS / FCA MIRA (2027), EU ESAP (July 2027).',
+  '7. Strict Compliance Boundaries: U.S. Investment Advisers Act Publisher Exclusion (impersonal general research only), EU AI Act Art. 50 (explicit AI disclosure & machine-readable provenance), EU DSM Directive Art. 15 (short extracts <=240 chars & canonical outbound links only).',
+].join('\n');
+
+/**
+ * Ensures the static prompt prefix exceeds Gemini 4's >= 4,096-token implicit context caching threshold
+ * (~16,400 ASCII characters) using deterministic, immutable reference context so cache hits stay >95%.
+ */
+export function ensureMinimumCacheablePrefix(staticPrefix: string, minChars = 16400): string {
+  if (staticPrefix.length >= minChars) return staticPrefix;
+  const parts = [staticPrefix, STATIC_METHODOLOGY_REFERENCE_BLOCK];
+  let current = parts.join('\n\n');
+  let blockIndex = 1;
+  while (current.length < minChars) {
+    current += `\n[IMMUTABLE_CACHE_REFERENCE_SEGMENT_${blockIndex}]\n${STATIC_METHODOLOGY_REFERENCE_BLOCK}`;
+    blockIndex += 1;
+  }
+  return current;
+}
+
 export interface GroundingQuotaStatus {
   allowed: boolean;
   monthlyUsed: number;
@@ -33,6 +60,7 @@ export interface CopilotContextBundle {
   filings?: RegulatoryFiling[];
   news?: NewsEventCluster[];
   valueTrapReport?: ValueTrapReport | null;
+  peers?: Array<{ name: string; countryCode: string; fwdPe: number; pbRatio: number; piotroskiFScore: number }>;
 }
 
 export interface CopilotRequestPayload {
@@ -47,9 +75,56 @@ export interface CopilotRequestPayload {
 }
 
 /**
- * Enforces Cloudflare KV / CacheStore circuit breaker protecting Google Search Grounding
- * free tier (5,000 queries/month -> hard cap default 4,800/mo, 1,400/day).
+ * Executes a declared Copilot tool call against the grounded internal D1 context bundle.
  */
+export function executeCopilotToolCall(
+  toolName: string,
+  _args: Record<string, unknown>,
+  context: CopilotContextBundle,
+): Record<string, unknown> {
+  switch (toolName) {
+    case 'getSecurityFundamentals':
+      return context.security
+        ? {
+            shareClassFigi: context.security.shareClassFigi,
+            name: context.security.name,
+            fwdPe: context.security.fwdPe,
+            pbRatio: context.security.pbRatio,
+            evToCfo: context.security.evToCfo,
+            fcfYieldPct: context.security.fcfYieldPct,
+            shareholderYieldPct: context.security.shareholderYieldPct,
+            piotroskiFScore: context.security.piotroskiFScore,
+            piotroskiSignals: context.security.piotroskiSignals,
+          }
+        : { error: 'No single security bound to this session' };
+    case 'getEtfOverlap':
+      return {
+        etfOverlapCount: context.security?.etfOverlapCount ?? 0,
+        valueStyleTags: context.security?.valueStyleTags ?? [],
+        weights: context.etfWeights ?? [],
+      };
+    case 'searchRecentFilings':
+      return {
+        count: (context.filings ?? []).length,
+        filings: (context.filings ?? []).slice(0, 10).map((f) => ({
+          regime: f.regime,
+          docCode: f.docCode,
+          title: f.title,
+          filedAt: f.filedAt,
+          sourceUrl: f.sourceUrl,
+          aiSummary: f.aiSummary,
+        })),
+      };
+    case 'getPeerMultiples':
+      return {
+        sector: context.security?.gicsSector ?? 'Global Developed Value',
+        peers: (context.peers ?? []).slice(0, 8),
+      };
+    default:
+      return { error: `Unknown tool: ${toolName}` };
+  }
+}
+
 export async function checkAndIncrementGroundingQuota(
   cache: CacheStore,
   enableGrounding: boolean,
@@ -104,20 +179,13 @@ export async function readGroundingQuota(
   };
 }
 
-/**
- * Builds the deterministic prompt prefix strictly ordered for Gemini 4's 95% Implicit Context Caching:
- * [1] Fixed generation_config (thinking_level)
- * [2] Fixed tools declarations
- * [3] Fixed system_instruction
- * [4] Static SecurityContextBundle (padded deterministically if needed for >= 4,096-token cache lane)
- * [5] Volatile turn block (current UTC timestamp + user query) STRICTLY LAST
- */
 export function buildCopilotRequestPayload(params: {
   query: string;
   mode: 'standard' | 'deep';
   groundingEnabled: boolean;
   context: CopilotContextBundle;
   asOfUtc?: string;
+  padForImplicitCache?: boolean;
 }): CopilotRequestPayload {
   const model = validateModel('gemini-4-hydrogen');
   const thinking_level = params.mode === 'deep' ? 'medium' : 'low';
@@ -127,7 +195,7 @@ export function buildCopilotRequestPayload(params: {
   }
 
   const sec = params.context.security;
-  const staticSections = [
+  const rawStatic = [
     '=== STATIC_SECURITY_CONTEXT_BUNDLE ===',
     sec
       ? JSON.stringify({
@@ -159,9 +227,11 @@ export function buildCopilotRequestPayload(params: {
           recentCatalystNews: (params.context.news ?? []).slice(0, 15),
         })
       : 'SCOPE: Global Developed Value ETF Universe (IWVL, XDEV, EFV, VLUE, VTV, DFIV, AVDV)',
-  ];
+  ].join('\n');
 
-  const staticContextPrefix = staticSections.join('\n');
+  const staticContextPrefix =
+    params.padForImplicitCache === false ? rawStatic : ensureMinimumCacheablePrefix(rawStatic);
+
   const asOfUtc = params.asOfUtc ?? new Date().toISOString();
   const volatileTurnBlock = `=== VOLATILE_TURN_BLOCK ===\nCurrent UTC: ${asOfUtc}\nUser Research Query: ${params.query.trim()}`;
 
@@ -183,22 +253,27 @@ export interface CopilotStreamEvent {
 }
 
 /**
- * Runs Value Prism Research Copilot (live Gemini 4 Hydrogen SSE streaming when GEMINI_API_KEY is present,
- * or deterministic grounded research synthesis fallback when running without live keys).
+ * Runs Value Prism Research Copilot.
+ * When geminiEnabled === false (default kill-switch), ZERO outbound Gemini API calls are made;
+ * returns structured impersonal D1-grounded summary with geminiDisabled: true.
  */
 export async function* streamCopilotResponse(params: {
   query: string;
   mode: 'standard' | 'deep';
   enableGrounding: boolean;
+  geminiEnabled?: boolean;
   context: CopilotContextBundle;
   clients: GeminiClients | null;
   cache: CacheStore;
   monthlyCap?: number;
   dailyCap?: number;
 }): AsyncGenerator<CopilotStreamEvent> {
+  const geminiEnabled = params.geminiEnabled ?? false;
+  const effectiveGroundingReq = geminiEnabled && params.enableGrounding;
+
   const quota = await checkAndIncrementGroundingQuota(
     params.cache,
-    params.enableGrounding,
+    effectiveGroundingReq,
     params.monthlyCap ?? 4800,
     params.dailyCap ?? 1400,
   );
@@ -226,35 +301,73 @@ export async function* streamCopilotResponse(params: {
     data: {
       modelId: payload.model,
       mode: params.mode,
+      geminiEnabled,
+      geminiDisabled: !geminiEnabled,
       groundingActive: quota.allowed,
       groundingQuota: quota,
-      liveApi: Boolean(params.clients),
+      liveApi: Boolean(geminiEnabled && params.clients),
       provenance,
     },
   };
 
-  if (params.clients) {
-    const stream = await params.clients.v1.interactions.create({
-      model: payload.model,
-      input: payload.combinedInput,
-      system_instruction: payload.system_instruction,
-      generation_config: payload.generation_config,
-      stream: true,
-    });
+  if (geminiEnabled && params.clients) {
+    // Live multi-step Interactions API loop supporting function_call -> function_result continuation
+    let previousInteractionId: string | undefined;
+    let nextInput: unknown = payload.combinedInput;
 
-    for await (const event of stream) {
-      if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
-        const safe = enforceImpersonalOutput(event.delta.text);
-        yield { type: 'delta', data: { text: safe.text } };
+    for (let stepTurn = 0; stepTurn < 3; stepTurn += 1) {
+      const stream = await params.clients.v1.interactions.create({
+        model: payload.model,
+        input: nextInput as string,
+        ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {}),
+        system_instruction: payload.system_instruction,
+        generation_config: payload.generation_config,
+        stream: true,
+      });
+
+      const pendingFunctionCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
+
+      for await (const event of stream) {
+        if (event.event_type === 'interaction.created' && event.interaction?.id) {
+          previousInteractionId = event.interaction.id;
+        }
+        if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
+          const safe = enforceImpersonalOutput(event.delta.text);
+          yield { type: 'delta', data: { text: safe.text } };
+        }
+        if (event.event_type === 'interaction.completed' && event.interaction?.steps) {
+          for (const step of event.interaction.steps) {
+            if (step.type === 'function_call' && step.id && step.name) {
+              pendingFunctionCalls.push({
+                id: step.id,
+                name: step.name,
+                arguments: (step.arguments as Record<string, unknown>) ?? {},
+              });
+            }
+          }
+        }
       }
+
+      if (pendingFunctionCalls.length === 0 || !previousInteractionId) break;
+
+      nextInput = pendingFunctionCalls.map((fc) => ({
+        type: 'function_result',
+        call_id: fc.id,
+        name: fc.name,
+        result: JSON.stringify(executeCopilotToolCall(fc.name, fc.arguments, params.context)),
+      }));
     }
   } else {
     const sec = params.context.security;
     const report = params.context.valueTrapReport;
     const etfs = (params.context.etfWeights ?? []).map((e) => `${e.etfTicker} (${e.weightPct.toFixed(2)}%)`).join(', ');
+    const disabledBanner = !geminiEnabled
+      ? '> **[Gemini Live API Disabled]** Outbound Gemini API inference is currently paused (`GEMINI_ENABLED=false`). Showing grounded internal D1 fundamentals & pre-computed diagnostics only.\n\n'
+      : '';
+
     const fullText = sec
       ? [
-          `### Fundamental & Value-Trap Assessment — ${sec.name} (${sec.shareClassFigi})`,
+          `${disabledBanner}### Fundamental & Value-Trap Assessment — ${sec.name} (${sec.shareClassFigi})`,
           '',
           `- **Valuation Profile**: Trades at **${sec.fwdPe.toFixed(2)}x Forward P/E**, **${sec.pbRatio.toFixed(2)}x P/B**, and **${sec.fcfYieldPct.toFixed(1)}% FCF Yield** with **${sec.shareholderYieldPct.toFixed(2)}% total shareholder yield** (${sec.dividendYieldPct.toFixed(2)}% dividend + ${sec.buybackYieldPct.toFixed(2)}% buyback).`,
           `- **Piotroski Quality Check**: Scores **${sec.piotroskiFScore}/9**; thesis status is **${report?.thesisStatus ?? 'intact'}** with **${report?.capitalAllocationScore ?? 'moderate'}** capital allocation.`,
@@ -264,15 +377,15 @@ export async function* streamCopilotResponse(params: {
             ? `- **Explicit Data Gaps**: ${report.missingContextFlags.join('; ')}`
             : '',
           '',
-          `> *Impersonal research synthesis for query: "${params.query.trim()}". ${quota.allowed ? 'Live Web Search Grounding enabled within monthly quota.' : 'Grounded strictly in internal Value Prism D1 filings & fundamentals.'}*`,
+          `> *Impersonal D1 research summary for query: "${params.query.trim()}".*`,
         ]
           .filter(Boolean)
           .join('\n')
       : [
-          '### Global Developed Value Universe Synthesis',
+          `${disabledBanner}### Global Developed Value Universe Synthesis`,
           '',
           '- **Sector-Relative vs. Deep Value Split**: MSCI Enhanced Value funds (`IWVL`, `XDEV`, `VLUE`) carry higher IT exposure led by Micron and Cisco, whereas `DFIV` and `EFV` concentrate in European/Japanese Financials and Energy (`SHEL`, `TTE`, `7203`, `8306`).',
-          '- **High-Signal Catalysts**: SEC Form 4 cluster buying at General Motors (4 executives) and Japan EDINET monthly buyback disclosures at Toyota (`220`) lead current developed value catalysts.',
+          '- **23-Market Coverage**: All 23 MSCI World Developed Markets are indexed in D1 + FTS5 with zero emerging-market leakage.',
           '',
           `> *Impersonal research response for: "${params.query.trim()}".*`,
         ].join('\n');
@@ -296,6 +409,6 @@ export async function* streamCopilotResponse(params: {
 
   yield {
     type: 'done',
-    data: { provenance },
+    data: { provenance, geminiDisabled: !geminiEnabled },
   };
 }

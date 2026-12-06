@@ -127,3 +127,78 @@ export async function fetchSecSubmissions(
   }
   return res.json();
 }
+
+export const US_UNIVERSE_CIK_MAP: Record<string, string> = {
+  MU: '0000723125',
+  CSCO: '0000858877',
+  VZ: '0000732712',
+  JPM: '0000019617',
+  CVX: '0000093410',
+  GM: '0001467858',
+  TEVA: '0000818686',
+};
+
+const PRIORITY_SEC_FORMS = new Set(['10-K', '10-Q', '8-K', '20-F', '6-K', '4']);
+
+export interface NormalizedSecFiling {
+  accessionNumber: string;
+  ticker: string;
+  cik10: string;
+  form: string;
+  filingDate: string;
+  description: string;
+  sourceUrl: string;
+}
+
+/**
+ * Queries data.sec.gov/submissions/CIK{10}.json for universe US/ADR issuers
+ * while strictly enforcing declared User-Agent and <= 8 req/sec token bucket.
+ */
+export async function fetchUniverseSecFilings(
+  userAgent: string,
+  tickers: string[],
+  limiter: SecRateLimiter = new SecRateLimiter(8),
+  fetchImpl: typeof fetch = fetch,
+  maxPerIssuer = 3,
+): Promise<NormalizedSecFiling[]> {
+  const results: NormalizedSecFiling[] = [];
+
+  for (const rawTicker of tickers) {
+    const ticker = rawTicker.toUpperCase();
+    const cik10 = US_UNIVERSE_CIK_MAP[ticker];
+    if (!cik10) continue;
+
+    const payload = (await fetchSecSubmissions(cik10, userAgent, limiter, fetchImpl)) as {
+      filings?: {
+        recent?: {
+          accessionNumber?: string[];
+          form?: string[];
+          filingDate?: string[];
+          primaryDocDescription?: string[];
+        };
+      };
+    };
+
+    const recent = payload.filings?.recent;
+    if (!recent?.form || !recent.accessionNumber || !recent.filingDate) continue;
+
+    let count = 0;
+    for (let i = 0; i < recent.form.length && count < maxPerIssuer; i += 1) {
+      const form = recent.form[i];
+      if (!PRIORITY_SEC_FORMS.has(form)) continue;
+      const acc = recent.accessionNumber[i];
+      results.push({
+        accessionNumber: acc,
+        ticker,
+        cik10,
+        form,
+        filingDate: recent.filingDate[i],
+        description: recent.primaryDocDescription?.[i] || `SEC Form ${form}`,
+        sourceUrl: `https://www.sec.gov/edgar/browse/?CIK=${cik10}`,
+      });
+      count += 1;
+    }
+  }
+
+  return results;
+}

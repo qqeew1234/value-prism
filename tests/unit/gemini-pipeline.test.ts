@@ -6,8 +6,12 @@ import { clusterNewsEvents, cosineSimilarity } from '@/worker/services/gemini/em
 import {
   buildCopilotRequestPayload,
   checkAndIncrementGroundingQuota,
+  ensureMinimumCacheablePrefix,
+  executeCopilotToolCall,
   streamCopilotResponse,
 } from '@/worker/services/gemini/copilot';
+import { createGeminiClients, getGeminiMode, isGeminiEnabled } from '@/worker/services/gemini/client';
+import { GeminiBatchOrchestrator } from '@/worker/services/gemini/batchWorker';
 import { SEED_SECURITIES, SEED_VALUE_TRAP_REPORTS } from '@/worker/db/seedData';
 import type { GeminiClients } from '@/worker/services/gemini/client';
 
@@ -107,6 +111,7 @@ describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
       query: 'Is Shell a value trap?',
       mode: 'standard',
       enableGrounding: true,
+      geminiEnabled: true,
       context: {
         security: SEED_SECURITIES.find((s) => s.id === 'sec-shel'),
         valueTrapReport: SEED_VALUE_TRAP_REPORTS.find((r) => r.securityId === 'sec-shel'),
@@ -121,5 +126,24 @@ describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
     expect(events[0].data.groundingActive).toBe(true);
     expect(events.some((e) => e.type === 'delta')).toBe(true);
     expect(events[events.length - 1].type).toBe('done');
+  });
+
+  it('enforces GEMINI_ENABLED=false kill-switch, >=4096-token cache prefix, tool executor & Batch dry-run', async () => {
+    expect(isGeminiEnabled({ GEMINI_ENABLED: 'false' })).toBe(false);
+    expect(getGeminiMode({ GEMINI_ENABLED: 'false', GEMINI_API_KEY: 'dummy-key' })).toBe('disabled');
+    expect(createGeminiClients('dummy-key', false)).toBeNull();
+
+    const padded = ensureMinimumCacheablePrefix('SHORT_PREFIX');
+    expect(padded.length).toBeGreaterThanOrEqual(16400);
+
+    const sec = SEED_SECURITIES[0];
+    const toolRes = executeCopilotToolCall('getSecurityFundamentals', {}, { security: sec });
+    expect(toolRes.shareClassFigi).toBe(sec.shareClassFigi);
+
+    const batch = new GeminiBatchOrchestrator(false, 'dummy-key');
+    const sub = await batch.submitTriageBatch([
+      { id: 'b1', headline: 'Shell buyback', shortSnippet: 'Buyback', language: 'en', canonicalUrl: 'https://example.com/1' },
+    ]);
+    expect(sub.status).toBe('disabled_dry_run');
   });
 });

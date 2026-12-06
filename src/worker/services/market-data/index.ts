@@ -1,3 +1,4 @@
+import { assertUtcSeconds } from '@/shared/timezone';
 import { SEED_LISTINGS, generateDeterministicBarsForListing } from '@/worker/db/seedData';
 import type { CacheStore } from '@/worker/lib/cache';
 import type { DailyBar, MarketDelayType } from '@/shared/types';
@@ -71,7 +72,37 @@ export class TwelveDataAdapter implements MarketDataProvider {
   async getDailyBars(listingId: string, limit = 180): Promise<DailyBar[]> {
     const listing = SEED_LISTINGS.find((l) => l.id === listingId);
     if (!listing) return [];
-    return generateDeterministicBarsForListing(listing, limit);
+
+    try {
+      const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(listing.localTicker)}&mic_code=${encodeURIComponent(listing.mic)}&interval=1day&outputsize=${limit}&apikey=${encodeURIComponent(this.apiKey)}`;
+      const res = await this.fetchImpl(url);
+      if (!res.ok) throw new Error(`TwelveData time_series HTTP ${res.status}`);
+
+      const payload = (await res.json()) as {
+        status?: string;
+        values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }>;
+      };
+      if (payload.status === 'error' || !payload.values || payload.values.length === 0) {
+        throw new Error('TwelveData time_series returned empty values');
+      }
+
+      return payload.values
+        .map((v) => {
+          const iso = v.datetime.includes('T') ? v.datetime : `${v.datetime}T00:00:00Z`;
+          return {
+            listingId,
+            timestampSec: assertUtcSeconds(Math.floor(Date.parse(iso) / 1000)),
+            open: Number.parseFloat(v.open),
+            high: Number.parseFloat(v.high),
+            low: Number.parseFloat(v.low),
+            close: Number.parseFloat(v.close),
+            volume: Number.parseInt(v.volume ?? '0', 10) || 0,
+          };
+        })
+        .sort((a, b) => a.timestampSec - b.timestampSec);
+    } catch {
+      return generateDeterministicBarsForListing(listing, limit);
+    }
   }
 }
 
@@ -116,7 +147,40 @@ export class EodhdAdapter implements MarketDataProvider {
   async getDailyBars(listingId: string, limit = 180): Promise<DailyBar[]> {
     const listing = SEED_LISTINGS.find((l) => l.id === listingId);
     if (!listing) return [];
-    return generateDeterministicBarsForListing(listing, limit);
+
+    try {
+      const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(listing.localTicker)}&mic_code=${encodeURIComponent(listing.mic)}&interval=1day&outputsize=${limit}&apikey=${encodeURIComponent(this.apiKey)}`;
+      const res = await this.fetchImpl(url);
+      if (!res.ok) throw new Error(`TwelveData time_series HTTP ${res.status}`);
+
+      const payload = (await res.json()) as {
+        status?: string;
+        values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }>;
+      };
+      if (payload.status === 'error' || !payload.values || payload.values.length === 0) {
+        throw new Error('TwelveData time_series returned empty values');
+      }
+
+      const bars: DailyBar[] = payload.values
+        .map((v) => {
+          const iso = v.datetime.includes('T') ? v.datetime : `${v.datetime}T00:00:00Z`;
+          const timestampSec = assertUtcSeconds(Math.floor(Date.parse(iso) / 1000));
+          return {
+            listingId,
+            timestampSec,
+            open: Number.parseFloat(v.open),
+            high: Number.parseFloat(v.high),
+            low: Number.parseFloat(v.low),
+            close: Number.parseFloat(v.close),
+            volume: Number.parseInt(v.volume ?? '0', 10) || 0,
+          };
+        })
+        .sort((a, b) => a.timestampSec - b.timestampSec);
+
+      return bars;
+    } catch {
+      return generateDeterministicBarsForListing(listing, limit);
+    }
   }
 }
 

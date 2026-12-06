@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, RotateCcw, ArrowUpDown } from 'lucide-react';
+import { Download, RotateCcw, ArrowUpDown, Star } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { useAuth } from '@/client/lib/auth';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
@@ -28,7 +29,9 @@ function thesisBadgeStyle(status: ThesisStatus) {
 
 export function ScreenerPage() {
   const { t } = useI18n();
+  const { watchlistFigis, toggleWatchlist } = useAuth();
   const [searchParams] = useSearchParams();
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
 
   const [selectedCountries, setSelectedCountries] = useState<string[]>([]);
   const [selectedEtfs, setSelectedEtfs] = useState<string[]>(() => {
@@ -50,7 +53,7 @@ export function ScreenerPage() {
 
   useEffect(() => {
     setPage(0);
-  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q]);
+  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, watchlistOnly]);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -60,6 +63,7 @@ export function ScreenerPage() {
     if (minFScore > 0) params.set('minFScore', String(minFScore));
     if (maxFwdPe) params.set('maxFwdPe', maxFwdPe);
     if (thesisStatus) params.set('thesisStatus', thesisStatus);
+    if (watchlistOnly) params.set('watchlistOnly', 'true');
     params.set('currency', currency);
     params.set('sortBy', sortBy);
     params.set('sortDir', sortDir);
@@ -75,7 +79,7 @@ export function ScreenerPage() {
         setTotalCount(data.totalCount ?? (data.rows?.length ?? 0));
       })
       .finally(() => setLoading(false));
-  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, page]);
+  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, page, watchlistOnly]);
 
   const toggleItem = <T extends string>(list: T[], item: T, setter: (next: T[]) => void) => {
     setter(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -168,6 +172,20 @@ export function ScreenerPage() {
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setWatchlistOnly((w) => !w)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer"
+            style={{
+              background: watchlistOnly ? 'var(--warning-soft)' : 'var(--bg-surface)',
+              borderColor: watchlistOnly ? 'var(--warning)' : 'var(--border-default)',
+              color: watchlistOnly ? 'var(--warning-ink)' : 'var(--ink-secondary)',
+            }}
+          >
+            <Star className="w-3.5 h-3.5" fill={watchlistOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+            Watchlist ({watchlistFigis.size})
+          </button>
 
           <button
             type="button"
@@ -429,19 +447,30 @@ export function ScreenerPage() {
                     style={{ height: 56 }}
                   >
                     <td className="py-3 px-4">
-                      <Link to={`/stocks/${row.shareClassFigi}`} className="group block">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num font-bold text-sm group-hover:underline" style={{ color: 'var(--accent-blue)' }}>
-                            {row.primaryListing.localTicker}
-                          </span>
-                          <span className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
-                            {row.countryCode} · {row.primaryListing.mic}
-                          </span>
-                        </div>
-                        <div className="text-xs font-medium mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
-                          {row.name} <span style={{ color: 'var(--ink-muted)' }}>· {row.gicsSector}</span>
-                        </div>
-                      </Link>
+                      <div className="flex items-start gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => void toggleWatchlist(row.shareClassFigi)}
+                          className="mt-0.5 p-1 rounded cursor-pointer"
+                          style={{ color: watchlistFigis.has(row.shareClassFigi) ? 'var(--warning)' : 'var(--ink-muted)' }}
+                          aria-label={`Toggle ${row.name} in Watchlist`}
+                        >
+                          <Star className="w-4 h-4" fill={watchlistFigis.has(row.shareClassFigi) ? 'currentColor' : 'none'} />
+                        </button>
+                        <Link to={`/stocks/${row.shareClassFigi}`} className="group block">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num font-bold text-sm group-hover:underline" style={{ color: 'var(--accent-blue)' }}>
+                              {row.primaryListing.localTicker}
+                            </span>
+                            <span className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
+                              {row.countryCode} · {row.primaryListing.mic}
+                            </span>
+                          </div>
+                          <div className="text-xs font-medium mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                            {row.name} <span style={{ color: 'var(--ink-muted)' }}>· {row.gicsSector}</span>
+                          </div>
+                        </Link>
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-right font-mono-num font-semibold">
                       <div>{formatCurrencyValue(row.displayPrice, row.displayCurrency)}</div>

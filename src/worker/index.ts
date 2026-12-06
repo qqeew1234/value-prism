@@ -6,15 +6,24 @@ import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/s
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
 import { createCacheStore } from './lib/cache';
+import {
+  extractSessionCookie,
+  getDailyCopilotLimit,
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+  verifySessionToken,
+} from './lib/auth';
 import { fetchEcbFxRates } from './services/fx/frankfurter';
 import { createMarketDataProvider } from './services/market-data';
-import { createGeminiClients } from './services/gemini/client';
+import { createGeminiClients, getGeminiMode, isGeminiEnabled } from './services/gemini/client';
 import { readGroundingQuota, streamCopilotResponse } from './services/gemini/copilot';
+import { analyzeValueTrap } from './services/gemini/valueTrapAnalyst';
 import { ALL_SYNC_STAGES, runDailyUniverseSync } from './services/sync/pipeline';
 
 export interface Env {
   DB?: D1Database;
   VALUE_PRISM_KV?: KVNamespace;
+  GEMINI_ENABLED?: string;
   GEMINI_API_KEY?: string;
   TWELVE_DATA_API_KEY?: string;
   EODHD_API_KEY?: string;
@@ -26,8 +35,15 @@ export interface Env {
   GROUNDING_MONTHLY_CAP?: string;
   GROUNDING_DAILY_CAP?: string;
   SYNC_ADMIN_TOKEN?: string;
+  SESSION_SECRET?: string;
   ENVIRONMENT?: string;
 }
+
+const AuthSessionBodySchema = z.object({
+  email: z.string().email().default('analyst@valueprism.app'),
+  displayName: z.string().min(1).max(60).default('Value Analyst'),
+  tier: z.enum(['free', 'pro']).default('free'),
+});
 
 const SyncJobBodySchema = z.object({
   stages: z
@@ -89,6 +105,7 @@ const ScreenerParamsSchema = z.object({
     .default('marketCapUsdBillions'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
   q: z.string().max(80).optional(),
+  watchlistOnly: z.coerce.boolean().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -137,7 +154,8 @@ export function createApp() {
       storage: c.env?.DB ? 'cloudflare-d1' : 'in-memory-seed',
       cache: c.env?.VALUE_PRISM_KV ? 'cloudflare-kv' : 'in-memory',
       marketDataProvider: provider.providerName,
-      geminiMode: c.env?.GEMINI_API_KEY ? 'live-api' : 'deterministic-fallback',
+      geminiEnabled: isGeminiEnabled(c.env),
+      geminiMode: getGeminiMode(c.env),
       universeAudit: audit,
       groundingQuota,
       timestamp: new Date().toISOString(),
@@ -249,6 +267,92 @@ export function createApp() {
     });
   });
 
+  app.get('/api/auth/me', async (c) => {
+    const token = extractSessionCookie(c.req.header('cookie'));
+    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    if (!user) {
+      return c.json({ authenticated: false, user: null, dailyCopilotLimit: 0, dailyCopilotUsed: 0 });
+    }
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const ymd = new Date().toISOString().slice(0, 10);
+    const used = Number.parseInt((await cache.get(`quota:copilot:user:${user.userId}:${ymd}`)) ?? '0', 10) || 0;
+    return c.json({
+      authenticated: true,
+      user,
+      dailyCopilotLimit: getDailyCopilotLimit(user.tier),
+      dailyCopilotUsed: used,
+    });
+  });
+
+  app.post('/api/auth/session', async (c) => {
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = AuthSessionBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid session request', issues: parsed.error.issues }, 400);
+    }
+    const userId = `usr-${parsed.data.tier}-${parsed.data.email.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16)}`;
+    const repo = new ValuePrismRepository(c.env?.DB);
+    await repo.upsertUser({
+      id: userId,
+      email: parsed.data.email.toLowerCase(),
+      displayName: parsed.data.displayName,
+      tier: parsed.data.tier,
+    });
+
+    const token = await signSessionToken(
+      { userId, email: parsed.data.email.toLowerCase(), displayName: parsed.data.displayName, tier: parsed.data.tier },
+      c.env?.SESSION_SECRET,
+    );
+
+    const secureFlag = c.env?.ENVIRONMENT === 'production' ? '; Secure' : '';
+    c.header(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${secureFlag}`,
+    );
+
+    return c.json({
+      authenticated: true,
+      user: { userId, email: parsed.data.email.toLowerCase(), displayName: parsed.data.displayName, tier: parsed.data.tier },
+      dailyCopilotLimit: getDailyCopilotLimit(parsed.data.tier),
+      dailyCopilotUsed: 0,
+    });
+  });
+
+  app.delete('/api/auth/session', (c) => {
+    c.header('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    return c.json({ authenticated: false, user: null });
+  });
+
+  app.get('/api/watchlist', async (c) => {
+    const token = extractSessionCookie(c.req.header('cookie'));
+    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    if (!user) return c.json({ authenticated: false, figis: [] });
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const figis = await repo.getWatchlistFigis(user.userId);
+    return c.json({ authenticated: true, figis });
+  });
+
+  app.post('/api/watchlist/:figi', async (c) => {
+    const token = extractSessionCookie(c.req.header('cookie'));
+    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    if (!user) return c.json({ error: 'Sign in required to save Watchlist items' }, 401);
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const ok = await repo.addWatchlistItem(user.userId, c.req.param('figi'));
+    if (!ok) return c.json({ error: 'Security not found in developed universe' }, 404);
+    const figis = await repo.getWatchlistFigis(user.userId);
+    return c.json({ saved: true, figis });
+  });
+
+  app.delete('/api/watchlist/:figi', async (c) => {
+    const token = extractSessionCookie(c.req.header('cookie'));
+    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    if (!user) return c.json({ error: 'Sign in required' }, 401);
+    const repo = new ValuePrismRepository(c.env?.DB);
+    await repo.removeWatchlistItem(user.userId, c.req.param('figi'));
+    const figis = await repo.getWatchlistFigis(user.userId);
+    return c.json({ removed: true, figis });
+  });
+
   app.get('/api/screener', async (c) => {
     const parsed = ScreenerParamsSchema.safeParse(c.req.query());
     if (!parsed.success) {
@@ -259,7 +363,14 @@ export function createApp() {
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const fx = await fetchEcbFxRates(cache);
 
-    const allRows = await repo.getScreenerRows(
+    let watchlistFigis: string[] | undefined;
+    if (p.watchlistOnly) {
+      const token = extractSessionCookie(c.req.header('cookie'));
+      const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+      watchlistFigis = user ? await repo.getWatchlistFigis(user.userId) : [];
+    }
+
+    const { rows: pagedRows, totalCount } = await repo.queryScreenerSql(
       {
         countries: p.countries ? p.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
         etfs: p.etfs ? p.etfs.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
@@ -274,15 +385,17 @@ export function createApp() {
         sortBy: p.sortBy,
         sortDir: p.sortDir,
         q: p.q,
+        watchlistOnly: p.watchlistOnly,
+        watchlistFigis,
+        limit: p.limit,
+        offset: p.offset,
       },
       fx.rates,
     );
 
-    const pagedRows = allRows.slice(p.offset, p.offset + p.limit);
-
     return c.json({
       count: pagedRows.length,
-      totalCount: allRows.length,
+      totalCount,
       limit: p.limit,
       offset: p.offset,
       currency: p.currency,
@@ -378,6 +491,30 @@ export function createApp() {
     return c.json(result);
   });
 
+  app.post('/api/stocks/:figi/forensic-audit', async (c) => {
+    const figi = c.req.param('figi');
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [securities, filings] = await Promise.all([repo.getAllSecurities(), repo.getFilings()]);
+    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    if (!security) {
+      return c.json({ error: `Security not found: ${figi}` }, 404);
+    }
+
+    const geminiEnabled = isGeminiEnabled(c.env);
+    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
+    const urls = filings.filter((f) => f.securityId === security.id).map((f) => f.sourceUrl);
+    const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(security.name)}`];
+
+    const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
+    await repo.saveForensicAudit(audit);
+
+    return c.json({
+      geminiEnabled,
+      geminiMode: getGeminiMode(c.env),
+      audit,
+    });
+  });
+
   app.get('/api/wire', async (c) => {
     const parsed = WireParamsSchema.safeParse(c.req.query());
     if (!parsed.success) {
@@ -420,11 +557,33 @@ export function createApp() {
     }
 
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
-    const clientIp = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local-dev';
-    const rateKey = `ratelimit:copilot:${clientIp}:${new Date().toISOString().slice(0, 13)}`;
-    const hits = await cache.increment(rateKey, 3600);
-    if (hits > 60) {
-      return c.json({ error: 'Copilot hourly rate limit exceeded. Please try again later.' }, 429);
+    const token = extractSessionCookie(c.req.header('cookie'));
+    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+
+    if (!user) {
+      return c.json(
+        {
+          error: 'Sign in required for interactive Research Copilot. Pre-generated Value-Trap reports and daily briefings remain freely accessible.',
+          code: 'AUTH_REQUIRED',
+        },
+        403,
+      );
+    }
+
+    const dailyLimit = getDailyCopilotLimit(user.tier);
+    const ymd = new Date().toISOString().slice(0, 10);
+    const quotaKey = `quota:copilot:user:${user.userId}:${ymd}`;
+    const usedToday = await cache.increment(quotaKey, 86400 * 2);
+    if (usedToday > dailyLimit) {
+      return c.json(
+        {
+          error: `Daily Copilot limit reached (${dailyLimit}/day for ${user.tier} tier).`,
+          code: 'TIER_QUOTA_EXCEEDED',
+          tier: user.tier,
+          dailyLimit,
+        },
+        429,
+      );
     }
 
     const repo = new ValuePrismRepository(c.env?.DB);
@@ -440,6 +599,16 @@ export function createApp() {
       ]);
       const security = securities.find((s) => s.shareClassFigi === parsed.data.figi || s.id === parsed.data.figi);
       if (security) {
+        const peers = securities
+          .filter((s) => s.gicsSector === security.gicsSector && s.id !== security.id)
+          .slice(0, 6)
+          .map((p) => ({
+            name: p.name,
+            countryCode: p.countryCode,
+            fwdPe: p.fwdPe,
+            pbRatio: p.pbRatio,
+            piotroskiFScore: p.piotroskiFScore,
+          }));
         context = {
           security,
           listings: listings.filter((l) => l.securityId === security.id),
@@ -449,11 +618,13 @@ export function createApp() {
           filings: filings.filter((f) => f.securityId === security.id),
           news: news.filter((n) => n.primarySecurityId === security.id),
           valueTrapReport: reports.get(security.id) ?? null,
+          peers,
         };
       }
     }
 
-    const clients = createGeminiClients(c.env?.GEMINI_API_KEY);
+    const geminiEnabled = isGeminiEnabled(c.env);
+    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
     const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
     const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
 
@@ -462,6 +633,7 @@ export function createApp() {
         query: parsed.data.query,
         mode: parsed.data.mode,
         enableGrounding: parsed.data.enableGrounding,
+        geminiEnabled,
         context,
         clients,
         cache,
@@ -488,6 +660,7 @@ export function createApp() {
       cronSchedule: '0 6 * * 1-5',
       stages: ALL_SYNC_STAGES,
       tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
+      geminiEnabled: isGeminiEnabled(c.env),
       adapters: {
         etfHoldings: 'ishares-csv-fts5',
         fx: 'frankfurter-ecb-live',
@@ -495,7 +668,7 @@ export function createApp() {
         news: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
         secEdgar: c.env?.SEC_EDGAR_USER_AGENT ? 'configured' : 'seeded-fallback',
         japanEdinet: c.env?.EDINET_API_KEY ? 'edinet-v2-live' : 'seeded-fallback',
-        gemini: c.env?.GEMINI_API_KEY ? 'gemini-2026-live' : 'deterministic-fallback',
+        gemini: getGeminiMode(c.env),
       },
       latestRun: recentRuns[0] ?? latestCached,
       recentRuns,
@@ -527,6 +700,30 @@ export function createApp() {
     });
 
     return c.json(result);
+  });
+
+  app.post('/api/stocks/:figi/forensic-audit', async (c) => {
+    const figi = c.req.param('figi');
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [securities, filings] = await Promise.all([repo.getAllSecurities(), repo.getFilings()]);
+    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    if (!security) {
+      return c.json({ error: `Security not found: ${figi}` }, 404);
+    }
+
+    const geminiEnabled = isGeminiEnabled(c.env);
+    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
+    const urls = filings.filter((f) => f.securityId === security.id).map((f) => f.sourceUrl);
+    const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(security.name)}`];
+
+    const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
+    await repo.saveForensicAudit(audit);
+
+    return c.json({
+      geminiEnabled,
+      geminiMode: getGeminiMode(c.env),
+      audit,
+    });
   });
 
   return app;

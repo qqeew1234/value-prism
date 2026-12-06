@@ -1,18 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ANCHOR_ETF_CSV_SOURCES,
   classifyValueStyleTags,
   detectRebalancingDiffs,
   parseAndFilterEtfHoldingsCsv,
 } from '@/worker/services/universe/etfHoldingsIngestor';
 import { resolveOpenFigiBatch } from '@/worker/services/universe/openFigiResolver';
 import { buildFrankfurterEcbUrl, fetchEcbFxRates } from '@/worker/services/fx/frankfurter';
-import { EodhdAdapter, MockMarketDataAdapter } from '@/worker/services/market-data';
+import { EodhdAdapter, MockMarketDataAdapter, TwelveDataAdapter } from '@/worker/services/market-data';
 import { InMemoryCacheStore } from '@/worker/lib/cache';
 import { fetchMarketauxNews } from '@/worker/services/news/marketauxAdapter';
 import {
   detectForm4ClusterBuying,
   extractXbrlTimeSeriesByEndDate,
   fetchSecSubmissions,
+  fetchUniverseSecFilings,
   SecRateLimiter,
 } from '@/worker/services/filings/secEdgarAdapter';
 import { filterEdinetValueFilings, mapEdinetSecCodeToXtksTicker } from '@/worker/services/filings/japanEdinetAdapter';
@@ -176,5 +178,50 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     const redacted = redactSecrets({ apiKey: 'secret123', nested: { authorization: 'Bearer abc.def' } }) as Record<string, unknown>;
     expect(redacted.apiKey).toBe('[REDACTED]');
     expect((redacted.nested as Record<string, unknown>).authorization).toBe('[REDACTED]');
+  });
+
+  it('registers all 7 anchor ETF sources, parses TwelveData /time_series bars, and fetches SEC filings', async () => {
+    expect(Object.keys(ANCHOR_ETF_CSV_SOURCES)).toHaveLength(7);
+
+    const tdFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          values: [
+            { datetime: '2026-12-04', open: '108.0', high: '110.5', low: '107.5', close: '109.45', volume: '9000000' },
+            { datetime: '2026-12-03', open: '106.0', high: '108.5', low: '105.5', close: '108.00', volume: '8500000' },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const td = new TwelveDataAdapter('td-key', undefined, tdFetch as unknown as typeof fetch);
+    const bars = await td.getDailyBars('lst-mu-xnas', 2);
+    expect(tdFetch).toHaveBeenCalledTimes(1);
+    expect(bars).toHaveLength(2);
+    expect(bars[1].timestampSec).toBeGreaterThan(bars[0].timestampSec);
+
+    const secFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          filings: {
+            recent: {
+              accessionNumber: ['0001-26-0001'],
+              form: ['8-K'],
+              filingDate: ['2026-12-04'],
+              primaryDocDescription: ['HBM Supply Update'],
+            },
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const filings = await fetchUniverseSecFilings(
+      'ValuePrism/1.0 (test@valueprism.app)',
+      ['MU'],
+      new SecRateLimiter(8),
+      secFetch as unknown as typeof fetch,
+    );
+    expect(filings).toHaveLength(1);
+    expect(filings[0].form).toBe('8-K');
   });
 });

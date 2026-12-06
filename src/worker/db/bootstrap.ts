@@ -99,6 +99,19 @@ const INIT_STATEMENTS: string[] = [
     security_id UNINDEXED, share_class_figi, isin, name, tickers, country_code, gics_sector, gics_industry,
     tokenize='unicode61'
   )`,
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
+    tier TEXT NOT NULL CHECK (tier IN ('free', 'pro')), created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS watchlist_items (
+    user_id TEXT NOT NULL, security_id TEXT NOT NULL, share_class_figi TEXT NOT NULL,
+    created_at TEXT NOT NULL, PRIMARY KEY (user_id, security_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS forensic_audits (
+    id TEXT PRIMARY KEY, security_id TEXT NOT NULL, model_id TEXT NOT NULL,
+    thesis_status TEXT NOT NULL, report_json TEXT NOT NULL, ai_provenance_json TEXT NOT NULL,
+    generated_at TEXT NOT NULL
+  )`,
 ];
 
 export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {

@@ -11,9 +11,12 @@ import {
   Languages,
   X,
   ExternalLink,
+  UserCheck,
+  PowerOff,
 } from 'lucide-react';
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
+import { useAuth } from '@/client/lib/auth';
 import {
   PUBLISHER_EXCLUSION_DISCLAIMER,
   TRADINGVIEW_ATTRIBUTION_URL,
@@ -34,6 +37,7 @@ interface QuickSearchRow {
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
+  const { authenticated, user, geminiEnabled, signInAsTier, signOut } = useAuth();
   const navigate = useNavigate();
 
   const [etfs, setEtfs] = useState<AnchorEtf[]>([]);
@@ -170,7 +174,22 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {!geminiEnabled && (
+              <span
+                className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono-num font-semibold"
+                style={{
+                  background: 'var(--warning-soft)',
+                  borderColor: 'var(--warning)',
+                  color: 'var(--warning-ink)',
+                }}
+                title="GEMINI_ENABLED=false — Outbound Gemini API calls are disabled"
+              >
+                <PowerOff className="w-3 h-3" aria-hidden="true" />
+                Gemini API: OFF
+              </span>
+            )}
+
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -190,6 +209,29 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 Ctrl K
               </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!authenticated) {
+                  void signInAsTier('free');
+                } else if (user?.tier === 'free') {
+                  void signInAsTier('pro');
+                } else {
+                  void signOut();
+                }
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
+              style={{
+                background: authenticated ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
+                borderColor: authenticated ? 'var(--accent-blue-border)' : 'var(--border-default)',
+                color: authenticated ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+              }}
+              title="Cycle demo session tier: Guest → Free (5/day) → Pro (50/day)"
+            >
+              <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{!authenticated ? 'Guest' : user?.tier === 'pro' ? 'Pro (50/d)' : 'Free (5/d)'}</span>
             </button>
 
             <button

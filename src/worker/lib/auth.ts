@@ -1,0 +1,103 @@
+export type UserTier = 'free' | 'pro';
+
+export interface SessionUser {
+  userId: string;
+  email: string;
+  displayName: string;
+  tier: UserTier;
+  exp: number;
+}
+
+export const SESSION_COOKIE_NAME = 'vp_session';
+const DEFAULT_DEV_SECRET = 'value-prism-local-dev-session-secret';
+
+export function getDailyCopilotLimit(tier: UserTier): number {
+  return tier === 'pro' ? 50 : 5;
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((input.length + 3) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function hmacSha256(payload: string, secret: string): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
+  return new Uint8Array(sig);
+}
+
+export async function signSessionToken(
+  user: Omit<SessionUser, 'exp'>,
+  secret: string = DEFAULT_DEV_SECRET,
+  ttlSeconds = 86400 * 7,
+): Promise<string> {
+  const payloadObj: SessionUser = {
+    ...user,
+    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+  };
+  const encodedPayload = toBase64Url(new TextEncoder().encode(JSON.stringify(payloadObj)));
+  const sigBytes = await hmacSha256(encodedPayload, secret || DEFAULT_DEV_SECRET);
+  return `${encodedPayload}.${toBase64Url(sigBytes)}`;
+}
+
+export async function verifySessionToken(
+  token: string | undefined,
+  secret: string = DEFAULT_DEV_SECRET,
+): Promise<SessionUser | null> {
+  if (!token || !token.includes('.')) return null;
+  const [encodedPayload, encodedSig] = token.split('.');
+  if (!encodedPayload || !encodedSig) return null;
+
+  try {
+    const expectedSig = await hmacSha256(encodedPayload, secret || DEFAULT_DEV_SECRET);
+    const providedSig = fromBase64Url(encodedSig);
+    if (expectedSig.length !== providedSig.length) return null;
+
+    let diff = 0;
+    for (let i = 0; i < expectedSig.length; i += 1) {
+      diff |= expectedSig[i] ^ providedSig[i];
+    }
+    if (diff !== 0) return null;
+
+    const json = new TextDecoder().decode(fromBase64Url(encodedPayload));
+    const parsed = JSON.parse(json) as SessionUser;
+    if (!parsed.userId || !parsed.tier || parsed.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function extractSessionCookie(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === SESSION_COOKIE_NAME) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return undefined;
+}

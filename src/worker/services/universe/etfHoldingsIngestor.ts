@@ -45,6 +45,32 @@ export const ISHARES_PUBLIC_CSV_SOURCES: Record<string, string> = {
   VLUE: 'https://www.ishares.com/us/products/251616/ishares-msci-usa-value-factor-etf/1467271812596.ajax?fileType=csv&fileName=VLUE_holdings&dataType=fund',
 };
 
+export interface AnchorEtfSourceSpec {
+  ticker: string;
+  issuer: string;
+  disclosureRegime: 'UCITS_PUBLIC_CSV' | 'SEC_RULE_6C11_CSV';
+  csvUrl?: string;
+  fallbackSupported: boolean;
+}
+
+/**
+ * Registry covering all 7 Anchor Developed-Market Value ETFs (IWVL, XDEV, EFV, VLUE, VTV, DFIV, AVDV).
+ */
+export const ANCHOR_ETF_CSV_SOURCES: Record<string, AnchorEtfSourceSpec> = {
+  IWVL: { ticker: 'IWVL', issuer: 'BlackRock iShares', disclosureRegime: 'UCITS_PUBLIC_CSV', csvUrl: ISHARES_PUBLIC_CSV_SOURCES.IWVL, fallbackSupported: true },
+  XDEV: { ticker: 'XDEV', issuer: 'DWS Xtrackers', disclosureRegime: 'UCITS_PUBLIC_CSV', csvUrl: 'https://etf.dws.com/en-gb/IE00BL25JM42-msci-world-value-ucits-etf-1c/', fallbackSupported: true },
+  EFV: { ticker: 'EFV', issuer: 'BlackRock iShares', disclosureRegime: 'SEC_RULE_6C11_CSV', csvUrl: ISHARES_PUBLIC_CSV_SOURCES.EFV, fallbackSupported: true },
+  VLUE: { ticker: 'VLUE', issuer: 'BlackRock iShares', disclosureRegime: 'SEC_RULE_6C11_CSV', csvUrl: ISHARES_PUBLIC_CSV_SOURCES.VLUE, fallbackSupported: true },
+  VTV: { ticker: 'VTV', issuer: 'Vanguard', disclosureRegime: 'SEC_RULE_6C11_CSV', csvUrl: 'https://investor.vanguard.com/investment-products/etfs/profile/vtv', fallbackSupported: true },
+  DFIV: { ticker: 'DFIV', issuer: 'Dimensional', disclosureRegime: 'SEC_RULE_6C11_CSV', csvUrl: 'https://www.dimensional.com/us-en/funds/dfiv/international-value-etf', fallbackSupported: true },
+  AVDV: { ticker: 'AVDV', issuer: 'Avantis Investors', disclosureRegime: 'SEC_RULE_6C11_CSV', csvUrl: 'https://www.avantisinvestors.com/avantis-investments/avantis-international-small-cap-value-etf/', fallbackSupported: true },
+};
+
+export interface EtfHoldingsFallbackProvider {
+  readonly providerName: 'finnhub' | 'fmp';
+  fetchHoldings(etfTicker: string): Promise<IngestedEtfHolding[]>;
+}
+
 /**
  * RFC-4180 quote-safe CSV line parser (handles quoted fields containing commas like "1,234,567.89").
  */

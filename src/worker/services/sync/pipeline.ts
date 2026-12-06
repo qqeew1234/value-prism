@@ -19,6 +19,7 @@ import { fetchEcbFxRates } from '@/worker/services/fx/frankfurter';
 import { createMarketDataProvider } from '@/worker/services/market-data';
 import { fetchMarketauxNews, type MarketauxSanitizedItem } from '@/worker/services/news/marketauxAdapter';
 import { fetchJapanEdinetDocuments } from '@/worker/services/filings/japanEdinetAdapter';
+import { fetchUniverseSecFilings, SecRateLimiter } from '@/worker/services/filings/secEdgarAdapter';
 import {
   classifyValueStyleTags,
   detectRebalancingDiffs,
@@ -28,7 +29,7 @@ import {
   type IngestedEtfHolding,
 } from '@/worker/services/universe/etfHoldingsIngestor';
 import { resolveOpenFigiBatch } from '@/worker/services/universe/openFigiResolver';
-import { createGeminiClients, type GeminiClients } from '@/worker/services/gemini/client';
+import { createGeminiClients, getGeminiMode, isGeminiEnabled, type GeminiClients } from '@/worker/services/gemini/client';
 import { evaluateNewsMateriality } from '@/worker/services/gemini/gate';
 import { triageNewsItem } from '@/worker/services/gemini/triage';
 import { clusterNewsEvents, embedText } from '@/worker/services/gemini/embeddings';
@@ -38,6 +39,7 @@ import { generateDailyRotationBriefing } from '@/worker/services/gemini/briefing
 export interface SyncPipelineEnv {
   DB?: D1Database;
   VALUE_PRISM_KV?: KVNamespace;
+  GEMINI_ENABLED?: string;
   GEMINI_API_KEY?: string;
   TWELVE_DATA_API_KEY?: string;
   EODHD_API_KEY?: string;
@@ -89,8 +91,14 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
   const fetchImpl = options.fetchImpl ?? fetch;
   const cache = options.cacheOverride ?? createCacheStore(options.env.VALUE_PRISM_KV);
   const repo = new ValuePrismRepository(options.env.DB);
+  const geminiEnabled = isGeminiEnabled(options.env);
+  const geminiMode = getGeminiMode(options.env);
   const clients =
-    options.geminiClients !== undefined ? options.geminiClients : createGeminiClients(options.env.GEMINI_API_KEY);
+    options.geminiClients !== undefined
+      ? geminiEnabled
+        ? options.geminiClients
+        : null
+      : createGeminiClients(options.env.GEMINI_API_KEY, geminiEnabled);
 
   await repo.init();
 
@@ -438,6 +446,40 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
         }
       }
 
+      if (options.env.SEC_EDGAR_USER_AGENT && options.env.SEC_EDGAR_USER_AGENT.includes('@')) {
+        const usTickers = listings
+          .filter((l) => (l.mic === 'XNYS' || l.mic === 'XNAS') && l.isPrimary)
+          .map((l) => l.localTicker);
+        const secFilings = await fetchUniverseSecFilings(
+          options.env.SEC_EDGAR_USER_AGENT,
+          usTickers,
+          new SecRateLimiter(8),
+          fetchImpl,
+          2,
+        );
+        for (const sf of secFilings) {
+          const lst = listings.find((l) => l.localTicker.toUpperCase() === sf.ticker && l.isPrimary);
+          const sec = lst ? securities.find((s) => s.id === lst.securityId) : undefined;
+          if (!sec) continue;
+          newFilings.push({
+            id: `fil-sec-${sf.accessionNumber}`,
+            securityId: sec.id,
+            shareClassFigi: sec.shareClassFigi,
+            primaryTicker: sf.ticker,
+            securityName: sec.name,
+            countryCode: sec.countryCode,
+            regime: 'SEC_EDGAR',
+            docCode: sf.form,
+            title: sf.description,
+            filedAt: `${sf.filingDate}T00:00:00.000Z`,
+            sourceUrl: sf.sourceUrl,
+            catalystTag: sf.form === '4' ? 'insider_cluster' : 'earnings_guidance',
+            aiSummary: `US SEC EDGAR Form ${sf.form} filed on ${sf.filingDate}.`,
+            aiProvenance: buildAiProvenance('gemini-3.5-flash-lite', [sf.sourceUrl]),
+          });
+        }
+      }
+
       if (newFilings.length > 0) {
         filingsUpserted = await repo.upsertRegulatoryFilings(newFilings);
         stepSummary.push({
@@ -663,7 +705,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
         stage: 'value_trap_refresh',
         status: clients ? 'ok' : 'fallback',
         count: reportsRefreshed,
-        detail: `Refreshed ${reportsRefreshed} priority Value-Trap diagnostics via gemini-4-hydrogen`,
+        detail: `Refreshed ${reportsRefreshed} priority Value-Trap diagnostics (geminiMode: ${geminiMode})`,
         durationMs: Date.now() - t0,
       });
     } catch (err) {
@@ -689,7 +731,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
         stage: 'daily_briefing',
         status: clients ? 'ok' : 'fallback',
         count: 1,
-        detail: `Updated GLOBAL_ROTATION briefing for ${briefing.asOfDate}`,
+        detail: `Updated GLOBAL_ROTATION briefing for ${briefing.asOfDate} (geminiMode: ${geminiMode})`,
         durationMs: Date.now() - t0,
       });
     } catch (err) {

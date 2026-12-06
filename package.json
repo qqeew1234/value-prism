@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply value-prism-db --local"
   },
@@ -28,6 +29,7 @@
     "@cloudflare/vite-plugin": "^1.13.0",
     "@cloudflare/workers-types": "^5.20261201.1",
     "@eslint/js": "^9.34.0",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.1.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.1.0",

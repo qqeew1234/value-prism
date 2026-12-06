@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Send, Sparkles, Globe, ShieldAlert, ExternalLink } from 'lucide-react';
+import { Send, Sparkles, Globe, ShieldAlert, ExternalLink, PowerOff, Lock } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { useAuth } from '@/client/lib/auth';
 import { PUBLISHER_EXCLUSION_DISCLAIMER } from '@/shared/compliance';
 
 interface CopilotPanelProps {
@@ -25,6 +26,7 @@ interface CopilotMessage {
 
 export function ResearchCopilotPanel({ figi, securityName, initialQuota }: CopilotPanelProps) {
   const { t } = useI18n();
+  const { authenticated, user, dailyCopilotLimit, dailyCopilotUsed, geminiEnabled, signInAsTier, refreshAuth } = useAuth();
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -61,6 +63,16 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ figi, query: trimmed, mode, enableGrounding }),
       });
+
+      if (res.status === 403 || res.status === 429) {
+        const errBody = (await res.json()) as { error?: string };
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, content: errBody.error ?? 'Access restricted.' } : m,
+          ),
+        );
+        return;
+      }
 
       if (!res.ok || !res.body) {
         throw new Error(`Copilot HTTP ${res.status}`);
@@ -126,6 +138,7 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
       );
     } finally {
       setStreaming(false);
+      void refreshAuth();
     }
   }
 
@@ -160,6 +173,46 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
         <span>{t('copilot.notice')}</span>
       </div>
 
+      {!geminiEnabled && (
+        <div
+          className="px-4 py-2 border-b text-xs flex items-center gap-2 font-medium"
+          style={{ background: 'var(--warning-soft)', borderColor: 'var(--warning)', color: 'var(--warning-ink)' }}
+        >
+          <PowerOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Gemini Live API Disabled (`GEMINI_ENABLED=false`) — Local D1 Summary Mode</span>
+        </div>
+      )}
+
+      {!authenticated && (
+        <div
+          className="px-4 py-2.5 border-b text-xs flex flex-wrap items-center justify-between gap-2"
+          style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            Sign in to use Copilot:
+          </span>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => void signInAsTier('free')}
+              className="px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer"
+              style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--accent-blue)' }}
+            >
+              Free (5/day)
+            </button>
+            <button
+              type="button"
+              onClick={() => void signInAsTier('pro')}
+              className="px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer"
+              style={{ background: 'var(--accent-blue)', borderColor: 'var(--accent-blue)', color: '#FFFFFF' }}
+            >
+              Pro (50/day)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Controls: Mode + Live Grounding Circuit Breaker */}
       <div
         className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -177,8 +230,13 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
         </label>
 
         <div className="flex items-center gap-2">
+          {authenticated && (
+            <span className="font-mono-num text-[11px] font-semibold" style={{ color: 'var(--accent-blue)' }}>
+              {user?.tier?.toUpperCase()} {dailyCopilotUsed}/{dailyCopilotLimit}
+            </span>
+          )}
           <span className="font-mono-num text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-            Quota {quota.monthlyUsed}/{quota.monthlyCap}
+            Search {quota.monthlyUsed}/{quota.monthlyCap}
           </span>
           <button
             type="button"

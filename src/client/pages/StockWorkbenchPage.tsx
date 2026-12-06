@@ -7,8 +7,11 @@ import {
   ExternalLink,
   Award,
   Layers,
+  Star,
+  FileSearch,
 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { useAuth } from '@/client/lib/auth';
 import { ValuePrismChart } from '@/client/components/charts/ValuePrismChart';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { MarketDelayBadge } from '@/client/components/compliance/MarketDelayBadge';
@@ -58,6 +61,7 @@ const PIOTROSKI_LABELS: Array<{ key: keyof Security['piotroskiSignals']; label: 
 export function StockWorkbenchPage() {
   const { figi } = useParams<{ figi: string }>();
   const { t } = useI18n();
+  const { watchlistFigis, toggleWatchlist } = useAuth();
 
   const [detail, setDetail] = useState<StockDetailResponse | null>(null);
   const [activeListingId, setActiveListingId] = useState<string>('');
@@ -65,6 +69,22 @@ export function StockWorkbenchPage() {
   const [bars, setBars] = useState<DailyBar[]>([]);
   const [markers, setMarkers] = useState<ChartEventMarker[]>([]);
   const [activeTab, setActiveTab] = useState<'news' | 'filings' | 'etfs'>('news');
+  const [forensicAudit, setForensicAudit] = useState<{ audit: ValueTrapReport; geminiMode: string } | null>(null);
+  const [runningForensic, setRunningForensic] = useState(false);
+
+  const runForensicAudit = async () => {
+    if (!figi || runningForensic) return;
+    setRunningForensic(true);
+    try {
+      const res = await fetch(`/api/stocks/${encodeURIComponent(figi)}/forensic-audit`, { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json()) as { audit: ValueTrapReport; geminiMode: string };
+        setForensicAudit(data);
+      }
+    } finally {
+      setRunningForensic(false);
+    }
+  };
 
   useEffect(() => {
     if (!figi) return;
@@ -123,9 +143,24 @@ export function StockWorkbenchPage() {
                   </span>
                 )}
               </div>
-              <h1 className="text-2xl font-bold" style={{ color: 'var(--ink-primary)' }}>
-                {security.name}
-              </h1>
+              <div className="flex items-center gap-3">
+                <h1 className="text-2xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+                  {security.name}
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => void toggleWatchlist(security.shareClassFigi)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer"
+                  style={{
+                    background: watchlistFigis.has(security.shareClassFigi) ? 'var(--warning-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: watchlistFigis.has(security.shareClassFigi) ? 'var(--warning)' : 'var(--border-subtle)',
+                    color: watchlistFigis.has(security.shareClassFigi) ? 'var(--warning-ink)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  <Star className="w-3.5 h-3.5" fill={watchlistFigis.has(security.shareClassFigi) ? 'currentColor' : 'none'} aria-hidden="true" />
+                  {watchlistFigis.has(security.shareClassFigi) ? 'Watched' : 'Watch'}
+                </button>
+              </div>
               <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
                 ISIN <span className="font-mono-num">{security.isin}</span> · {security.gicsIndustry} · Market Cap{' '}
                 <span className="font-mono-num font-semibold">${security.marketCapUsdBillions.toFixed(1)}B</span>
@@ -556,6 +591,30 @@ export function StockWorkbenchPage() {
                 </ul>
               </div>
             )}
+
+            <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                type="button"
+                onClick={() => void runForensicAudit()}
+                disabled={runningForensic}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50"
+                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+              >
+                <FileSearch className="w-3.5 h-3.5" style={{ color: 'var(--accent-ai)' }} aria-hidden="true" />
+                {runningForensic ? 'Running Tier 3 Audit…' : 'Run Quarterly Forensic Audit (gemini-4-carbon)'}
+              </button>
+              {forensicAudit && (
+                <div className="mt-2.5 rounded-lg border p-3 text-xs space-y-1.5" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
+                  <div className="flex items-center justify-between font-mono-num">
+                    <span className="font-bold" style={{ color: 'var(--accent-ai)' }}>
+                      {forensicAudit.audit.aiProvenance.modelId}
+                    </span>
+                    <span style={{ color: 'var(--ink-muted)' }}>mode: {forensicAudit.geminiMode}</span>
+                  </div>
+                  <p style={{ color: 'var(--ink-secondary)' }}>{forensicAudit.audit.bullCaseSummary}</p>
+                </div>
+              )}
+            </div>
           </section>
         )}
 

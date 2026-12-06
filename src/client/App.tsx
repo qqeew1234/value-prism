@@ -1,27 +1,45 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './lib/theme';
 import { I18nProvider } from './lib/i18n';
+import { AuthProvider } from './lib/auth';
 import { AppShell } from './components/layout/AppShell';
-import { PulsePage } from './pages/PulsePage';
-import { ScreenerPage } from './pages/ScreenerPage';
-import { StockWorkbenchPage } from './pages/StockWorkbenchPage';
-import { EtfsPage } from './pages/EtfsPage';
-import { WirePage } from './pages/WirePage';
+
+const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default: m.PulsePage })));
+const ScreenerPage = lazy(() => import('./pages/ScreenerPage').then((m) => ({ default: m.ScreenerPage })));
+const StockWorkbenchPage = lazy(() =>
+  import('./pages/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
+);
+const EtfsPage = lazy(() => import('./pages/EtfsPage').then((m) => ({ default: m.EtfsPage })));
+const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
+
+function RouteFallback() {
+  return (
+    <div className="space-y-4 animate-pulse">
+      <div className="h-14 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
+      <div className="h-72 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
+    </div>
+  );
+}
 
 export default function App() {
   return (
     <ThemeProvider>
       <I18nProvider>
-        <AppShell>
-          <Routes>
-            <Route path="/" element={<PulsePage />} />
-            <Route path="/screener" element={<ScreenerPage />} />
-            <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
-            <Route path="/etfs" element={<EtfsPage />} />
-            <Route path="/wire" element={<WirePage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </AppShell>
+        <AuthProvider>
+          <AppShell>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<PulsePage />} />
+                <Route path="/screener" element={<ScreenerPage />} />
+                <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
+                <Route path="/etfs" element={<EtfsPage />} />
+                <Route path="/wire" element={<WirePage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </AppShell>
+        </AuthProvider>
       </I18nProvider>
     </ThemeProvider>
   );

@@ -50,6 +50,8 @@ export interface ScreenerQuery {
   sortBy?: 'marketCapUsdBillions' | 'fwdPe' | 'pbRatio' | 'evToCfo' | 'fcfYieldPct' | 'shareholderYieldPct' | 'piotroskiFScore' | 'etfOverlapCount' | 'dayChangePct';
   sortDir?: 'asc' | 'desc';
   q?: string;
+  watchlistOnly?: boolean;
+  watchlistFigis?: string[];
   limit?: number;
   offset?: number;
 }
@@ -338,6 +340,10 @@ export class ValuePrismRepository {
       if (query.minFcfYield !== undefined && sec.fcfYieldPct < query.minFcfYield) continue;
       if (query.minShareholderYield !== undefined && sec.shareholderYieldPct < query.minShareholderYield) continue;
       if (query.thesisStatus && thesisStatus !== query.thesisStatus) continue;
+      if (query.watchlistOnly) {
+        const wlSet = new Set(query.watchlistFigis ?? []);
+        if (!wlSet.has(sec.shareClassFigi)) continue;
+      }
       if (query.q && query.q.trim()) {
         const needle = query.q.trim().toLowerCase();
         const hay = `${sec.name} ${primary.localTicker} ${sec.shareClassFigi} ${sec.gicsSector} ${sec.countryCode}`.toLowerCase();
@@ -704,6 +710,280 @@ export class ValuePrismRepository {
 
     await rebuildFtsSearchIndex(this.db);
     return { holdingsUpserted: params.holdings.length, diffsInserted: params.diffs.length };
+  }
+
+  /**
+   * Native D1 SQL-level screener filtering, FTS5 matching, sorting, and pagination
+   * designed to scale cleanly to 1,500+ developed-market equities.
+   */
+  async queryScreenerSql(
+    query: ScreenerQuery,
+    fxRates: Record<string, number> = SEED_ECB_RATE_MAP,
+  ): Promise<{ rows: ScreenerRow[]; totalCount: number }> {
+    const limit = query.limit ?? 100;
+    const offset = query.offset ?? 0;
+
+    if (!this.db) {
+      const all = await this.getScreenerRows(query, fxRates);
+      return { rows: all.slice(offset, offset + limit), totalCount: all.length };
+    }
+
+    await this.init();
+
+    const whereClauses: string[] = [];
+    const bindings: unknown[] = [];
+
+    if (query.countries && query.countries.length > 0) {
+      whereClauses.push(`s.country_code IN (${query.countries.map(() => '?').join(',')})`);
+      bindings.push(...query.countries);
+    }
+    if (query.etfs && query.etfs.length > 0) {
+      whereClauses.push(
+        `EXISTS (SELECT 1 FROM etf_holding_snapshots h WHERE h.security_id = s.id AND h.etf_ticker IN (${query.etfs.map(() => '?').join(',')}))`,
+      );
+      bindings.push(...query.etfs);
+    }
+    if (query.styles && query.styles.length > 0) {
+      const styleConds = query.styles.map(() => `s.value_style_tags_json LIKE ?`);
+      whereClauses.push(`(${styleConds.join(' OR ')})`);
+      for (const st of query.styles) bindings.push(`%"${st}"%`);
+    }
+    if (query.minFScore !== undefined) {
+      whereClauses.push('s.piotroski_f_score >= ?');
+      bindings.push(query.minFScore);
+    }
+    if (query.maxFwdPe !== undefined) {
+      whereClauses.push('s.fwd_pe <= ?');
+      bindings.push(query.maxFwdPe);
+    }
+    if (query.maxPb !== undefined) {
+      whereClauses.push('s.pb_ratio <= ?');
+      bindings.push(query.maxPb);
+    }
+    if (query.minFcfYield !== undefined) {
+      whereClauses.push('s.fcf_yield_pct >= ?');
+      bindings.push(query.minFcfYield);
+    }
+    if (query.minShareholderYield !== undefined) {
+      whereClauses.push('s.shareholder_yield_pct >= ?');
+      bindings.push(query.minShareholderYield);
+    }
+    if (query.thesisStatus) {
+      whereClauses.push("COALESCE(v.thesis_status, 'intact') = ?");
+      bindings.push(query.thesisStatus);
+    }
+    if (query.watchlistOnly) {
+      const wl = query.watchlistFigis ?? [];
+      if (wl.length === 0) return { rows: [], totalCount: 0 };
+      whereClauses.push(`s.share_class_figi IN (${wl.map(() => '?').join(',')})`);
+      bindings.push(...wl);
+    }
+    if (query.q && query.q.trim()) {
+      const tokens = query.q.trim().split(/[^a-zA-Z0-9]+/).filter(Boolean);
+      if (tokens.length > 0) {
+        whereClauses.push('s.id IN (SELECT security_id FROM securities_fts WHERE securities_fts MATCH ?)');
+        bindings.push(tokens.map((t) => `"${t}"*`).join(' AND '));
+      }
+    }
+
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    const sortColumnMap: Record<NonNullable<ScreenerQuery['sortBy']>, string> = {
+      marketCapUsdBillions: 's.market_cap_usd_billions',
+      fwdPe: 's.fwd_pe',
+      pbRatio: 's.pb_ratio',
+      evToCfo: 's.ev_to_cfo',
+      fcfYieldPct: 's.fcf_yield_pct',
+      shareholderYieldPct: 's.shareholder_yield_pct',
+      piotroskiFScore: 's.piotroski_f_score',
+      etfOverlapCount: 's.etf_overlap_count',
+      dayChangePct: 's.day_change_pct',
+    };
+    const orderCol = sortColumnMap[query.sortBy ?? 'marketCapUsdBillions'];
+    const orderDir = query.sortDir === 'asc' ? 'ASC' : 'DESC';
+
+    const countRow = await this.db
+      .prepare(`SELECT COUNT(*) as cnt FROM securities s LEFT JOIN value_trap_reports v ON v.security_id = s.id ${whereSql}`)
+      .bind(...bindings)
+      .first<{ cnt: number }>();
+    const totalCount = countRow?.cnt ?? 0;
+    if (totalCount === 0) return { rows: [], totalCount: 0 };
+
+    const { results: secRows } = await this.db
+      .prepare(
+        `SELECT s.*, COALESCE(v.thesis_status, 'intact') as resolved_thesis_status
+         FROM securities s
+         LEFT JOIN value_trap_reports v ON v.security_id = s.id
+         ${whereSql}
+         ORDER BY ${orderCol} ${orderDir}
+         LIMIT ? OFFSET ?`,
+      )
+      .bind(...bindings, limit, offset)
+      .all<Record<string, unknown>>();
+
+    const secIds = secRows.map((r) => String(r.id));
+    const placeholders = secIds.map(() => '?').join(',');
+    const [{ results: lstRows }, { results: holdRows }] = await Promise.all([
+      this.db
+        .prepare(`SELECT * FROM exchange_listings WHERE security_id IN (${placeholders})`)
+        .bind(...secIds)
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare(`SELECT * FROM etf_holding_snapshots WHERE security_id IN (${placeholders})`)
+        .bind(...secIds)
+        .all<Record<string, unknown>>(),
+    ]);
+
+    const primaryBySec = new Map<string, ExchangeListing>();
+    for (const r of lstRows) {
+      const lst: ExchangeListing = {
+        id: String(r.id),
+        securityId: String(r.security_id),
+        mic: String(r.mic),
+        exchangeName: String(r.exchange_name),
+        localTicker: String(r.local_ticker),
+        currency: String(r.currency),
+        ianaTimezone: String(r.iana_timezone),
+        isPrimary: Number(r.is_primary) === 1,
+        delayType: String(r.delay_type) as ExchangeListing['delayType'],
+        lastPrice: Number(r.last_price),
+        dayChangePct: Number(r.day_change_pct),
+      };
+      if (lst.isPrimary || !primaryBySec.has(lst.securityId)) {
+        primaryBySec.set(lst.securityId, lst);
+      }
+    }
+
+    const holdingsBySec = new Map<string, Array<{ etfTicker: string; weightPct: number }>>();
+    for (const r of holdRows) {
+      const sid = String(r.security_id);
+      const list = holdingsBySec.get(sid) ?? [];
+      list.push({ etfTicker: String(r.etf_ticker), weightPct: Number(r.weight_pct) });
+      holdingsBySec.set(sid, list);
+    }
+
+    const rows: ScreenerRow[] = [];
+    for (const r of secRows) {
+      const sid = String(r.id);
+      const primary = primaryBySec.get(sid);
+      if (!primary) continue;
+      const gbpNorm = normalizeLondonPence(primary.lastPrice, primary.currency);
+      const displayCurrency = query.currency === 'USD' ? 'USD' : primary.currency;
+      const displayPrice =
+        query.currency === 'USD'
+          ? Number(convertCurrency(primary.lastPrice, primary.currency, 'USD', fxRates).toFixed(2))
+          : primary.lastPrice;
+
+      rows.push({
+        id: sid,
+        shareClassFigi: String(r.share_class_figi),
+        isin: String(r.isin),
+        name: String(r.name),
+        countryCode: String(r.country_code),
+        region: String(r.region) as Security['region'],
+        gicsSector: String(r.gics_sector),
+        gicsIndustry: String(r.gics_industry),
+        etfOverlapCount: Number(r.etf_overlap_count),
+        valueStyleTags: JSON.parse(String(r.value_style_tags_json)) as ValueStyleTag[],
+        piotroskiFScore: Number(r.piotroski_f_score),
+        piotroskiSignals: JSON.parse(String(r.piotroski_signals_json)) as Security['piotroskiSignals'],
+        fwdPe: Number(r.fwd_pe),
+        pbRatio: Number(r.pb_ratio),
+        evToCfo: Number(r.ev_to_cfo),
+        fcfYieldPct: Number(r.fcf_yield_pct),
+        dividendYieldPct: Number(r.dividend_yield_pct),
+        buybackYieldPct: Number(r.buyback_yield_pct),
+        shareholderYieldPct: Number(r.shareholder_yield_pct),
+        marketCapUsdBillions: Number(r.market_cap_usd_billions),
+        dayChangePct: Number(r.day_change_pct),
+        updatedAt: String(r.updated_at),
+        primaryListing: primary,
+        etfMemberships: (holdingsBySec.get(sid) ?? []).sort((a, b) => b.weightPct - a.weightPct),
+        thesisStatus: String(r.resolved_thesis_status) as ThesisStatus,
+        displayPrice,
+        displayCurrency,
+        normalizedGbpPrice: gbpNorm.wasPence ? gbpNorm.price : undefined,
+      });
+    }
+
+    return { rows, totalCount };
+  }
+
+  async upsertUser(user: { id: string; email: string; displayName: string; tier: 'free' | 'pro' }): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO users (id, email, display_name, tier, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .bind(user.id, user.email, user.displayName, user.tier, new Date().toISOString())
+      .run();
+  }
+
+  async getWatchlistFigis(userId: string): Promise<string[]> {
+    if (!this.db) return [];
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT share_class_figi FROM watchlist_items WHERE user_id = ? ORDER BY created_at DESC')
+      .bind(userId)
+      .all<{ share_class_figi: string }>();
+    return results.map((r) => r.share_class_figi);
+  }
+
+  async addWatchlistItem(userId: string, figi: string): Promise<boolean> {
+    const secs = await this.getAllSecurities();
+    const sec = secs.find((s) => s.shareClassFigi === figi || s.id === figi);
+    if (!sec) return false;
+    if (!this.db) return true;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO watchlist_items (user_id, security_id, share_class_figi, created_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .bind(userId, sec.id, sec.shareClassFigi, new Date().toISOString())
+      .run();
+    return true;
+  }
+
+  async removeWatchlistItem(userId: string, figi: string): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare('DELETE FROM watchlist_items WHERE user_id = ? AND share_class_figi = ?')
+      .bind(userId, figi)
+      .run();
+  }
+
+  async saveForensicAudit(audit: ValueTrapReport): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO forensic_audits (id, security_id, model_id, thesis_status, report_json, ai_provenance_json, generated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        audit.id,
+        audit.securityId,
+        audit.aiProvenance.modelId,
+        audit.thesisStatus,
+        JSON.stringify(audit),
+        JSON.stringify(audit.aiProvenance),
+        audit.generatedAt,
+      )
+      .run();
+  }
+
+  async getLatestForensicAudit(securityId: string): Promise<ValueTrapReport | null> {
+    if (!this.db) return null;
+    await this.init();
+    const row = await this.db
+      .prepare('SELECT report_json FROM forensic_audits WHERE security_id = ? ORDER BY generated_at DESC LIMIT 1')
+      .bind(securityId)
+      .first<{ report_json: string }>();
+    return row ? (JSON.parse(row.report_json) as ValueTrapReport) : null;
   }
 
   async upsertFxRates(rates: FxRate[]): Promise<number> {

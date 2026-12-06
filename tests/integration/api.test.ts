@@ -104,8 +104,9 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(wireBody.filings.every((f) => f.regime === 'JP_EDINET')).toBe(true);
   });
 
-  it('POST /api/copilot streams SSE events with EU AI Act provenance', async () => {
-    const res = await app.request('/api/copilot', {
+  it('POST /api/copilot enforces auth tier, streams SSE with geminiDisabled=true when GEMINI_ENABLED=false, and supports Watchlist & Forensic Audit', async () => {
+    // 1. Unauthenticated visitor blocked with 403
+    const guestRes = await app.request('/api/copilot', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -115,12 +116,57 @@ describe('Value Prism Hono Edge API Integration', () => {
         enableGrounding: false,
       }),
     });
+    expect(guestRes.status).toBe(403);
+
+    // 2. Sign in as Free tier and capture Set-Cookie
+    const loginRes = await app.request('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'tester@valueprism.app', displayName: 'Tester', tier: 'free' }),
+    });
+    expect(loginRes.status).toBe(200);
+    const setCookie = loginRes.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('vp_session=');
+    const cookieHeader = setCookie.split(';')[0];
+
+    // 3. Authenticated Copilot streams cleanly with Gemini disabled by default
+    const res = await app.request(
+      '/api/copilot',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: cookieHeader },
+        body: JSON.stringify({
+          figi: 'BBG001S5V8V9',
+          query: 'Evaluate Shell shareholder yield vs capital discipline',
+          mode: 'standard',
+          enableGrounding: false,
+        }),
+      },
+      { GEMINI_ENABLED: 'false' },
+    );
     expect(res.status).toBe(200);
     const sseText = await res.text();
     expect(sseText).toContain('event: meta');
-    expect(sseText).toContain('event: delta');
+    expect(sseText).toContain('"geminiDisabled":true');
     expect(sseText).toContain('EU_AI_ACT_ART_50');
     expect(sseText).toContain('event: done');
+
+    // 4. Watchlist add + Tier 3 Forensic Audit
+    const wlRes = await app.request('/api/watchlist/BBG001S5V8V9', {
+      method: 'POST',
+      headers: { cookie: cookieHeader },
+    });
+    expect(wlRes.status).toBe(200);
+
+    const forensicRes = await app.request(
+      '/api/stocks/BBG001S5V8V9/forensic-audit',
+      { method: 'POST' },
+      { GEMINI_ENABLED: 'false' },
+    );
+    expect(forensicRes.status).toBe(200);
+    const forensicBody = (await forensicRes.json()) as { geminiMode: string; audit: { aiProvenance: { modelId: string } } };
+    expect(forensicBody.geminiMode).toBe('disabled');
+    expect(forensicBody.audit.aiProvenance.modelId).toBe('gemini-4-carbon');
   });
 
   it('GET /api/sync/status and POST /api/jobs/sync execute batch sync and enforce SYNC_ADMIN_TOKEN', async () => {
