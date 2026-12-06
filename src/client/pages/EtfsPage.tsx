@@ -1,0 +1,234 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useI18n } from '@/client/lib/i18n';
+import { formatMultiple, formatPct } from '@/shared/currency';
+import type { AnchorEtf, RebalancingDiff, Security } from '@/shared/types';
+
+interface EtfsResponse {
+  etfs: AnchorEtf[];
+  sectorBreakdownByEtf: Record<string, Array<{ sector: string; weightPct: number }>>;
+  consensusHoldings: Array<Security & { primaryTicker: string; etfWeights: Array<{ etfTicker: string; weightPct: number }> }>;
+  rebalancingDiffs: RebalancingDiff[];
+}
+
+export function EtfsPage() {
+  const { t } = useI18n();
+  const [data, setData] = useState<EtfsResponse | null>(null);
+
+  useEffect(() => {
+    fetch('/api/etfs')
+      .then((r) => r.json() as Promise<EtfsResponse>)
+      .then((d) => setData(d))
+      .catch(() => {});
+  }, []);
+
+  if (!data) {
+    return <div className="h-96 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+          {t('etfs.title')}
+        </h1>
+        <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+          {t('etfs.subtitle')}
+        </p>
+      </div>
+
+      {/* 7 Anchor ETFs Comparison Table */}
+      <section
+        className="rounded-xl border overflow-hidden"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr
+                className="border-b text-xs uppercase tracking-wider"
+                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
+              >
+                <th className="py-3 px-4 font-semibold">ETF / Issuer</th>
+                <th className="py-3 px-3 font-semibold">Strategy Style</th>
+                <th className="py-3 px-3 font-semibold">Market Scope</th>
+                <th className="py-3 px-3 font-semibold text-right">TER</th>
+                <th className="py-3 px-3 font-semibold text-right">AUM</th>
+                <th className="py-3 px-3 font-semibold text-right">P/E</th>
+                <th className="py-3 px-3 font-semibold text-right">P/B</th>
+                <th className="py-3 px-4 font-semibold text-right">1D %</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {data.etfs.map((etf) => (
+                <tr key={etf.ticker} style={{ height: 54 }}>
+                  <td className="py-3 px-4">
+                    <Link to={`/screener?etfs=${etf.ticker}`} className="font-mono-num font-bold hover:underline" style={{ color: 'var(--accent-blue)' }}>
+                      {etf.ticker}
+                    </Link>
+                    <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                      {etf.name} · <span style={{ color: 'var(--ink-muted)' }}>{etf.issuer}</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3">
+                    <span
+                      className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                      style={{
+                        background: etf.strategyType === 'sector_relative_value' ? 'var(--accent-blue-soft)' : 'var(--positive-soft)',
+                        color: etf.strategyType === 'sector_relative_value' ? 'var(--accent-blue)' : 'var(--positive-ink)',
+                      }}
+                    >
+                      {etf.strategyType.replace(/_/g, ' ')}
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                    {etf.regionScope}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono-num">{etf.terPct.toFixed(2)}%</td>
+                  <td className="py-3 px-3 text-right font-mono-num">${etf.aumBillionsUsd.toFixed(1)}B</td>
+                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(etf.weightedPe)}</td>
+                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(etf.weightedPb)}</td>
+                  <td
+                    className="py-3 px-4 text-right font-mono-num font-semibold"
+                    style={{ color: etf.dayChangePct >= 0 ? 'var(--positive)' : 'var(--negative)' }}
+                  >
+                    {formatPct(etf.dayChangePct)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Sector-Neutral (IWVL/VLUE) vs Deep Value (DFIV/EFV) Sector Exposure */}
+      <section
+        className="rounded-xl border p-5 space-y-4"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+      >
+        <div>
+          <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+            Methodology Exposure Split: Sector-Relative Enhanced Value vs. Deep Absolute Value
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+            Notice how MSCI Enhanced Value (IWVL/VLUE) tilts heavily into Information Technology, while DFIV/EFV tilt toward Financials and Energy.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {['IWVL', 'VLUE', 'DFIV', 'EFV'].map((ticker) => {
+            const sectors = data.sectorBreakdownByEtf[ticker] ?? [];
+            return (
+              <div key={ticker} className="rounded-lg border p-4 space-y-2.5" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
+                <div className="font-mono-num font-bold text-sm" style={{ color: 'var(--accent-blue)' }}>
+                  {ticker} Top Sectors
+                </div>
+                {sectors.slice(0, 4).map((s) => (
+                  <div key={s.sector} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span style={{ color: 'var(--ink-secondary)' }}>{s.sector}</span>
+                      <span className="font-mono-num font-semibold">{s.weightPct}%</span>
+                    </div>
+                    <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-surface)' }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(100, s.weightPct)}%`,
+                          background: ticker === 'IWVL' || ticker === 'VLUE' ? 'var(--accent-blue)' : 'var(--positive)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Consensus Global Value Overlap + Rebalancing Diffs */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section
+          className="lg:col-span-7 rounded-xl border overflow-hidden"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+        >
+          <div className="px-5 py-3.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+            <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+              Consensus Global Value Holdings (Overlap ≥ 3 Anchor ETFs)
+            </h2>
+          </div>
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {data.consensusHoldings.slice(0, 10).map((sec) => (
+              <div key={sec.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <Link to={`/stocks/${sec.shareClassFigi}`} className="font-semibold text-sm hover:underline" style={{ color: 'var(--accent-blue)' }}>
+                    <span className="font-mono-num mr-2">{sec.primaryTicker}</span>
+                    <span style={{ color: 'var(--ink-primary)' }}>{sec.name}</span>
+                  </Link>
+                  <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                    {sec.countryCode} · {sec.gicsSector} · F-Score <span className="font-mono-num font-semibold">{sec.piotroskiFScore}/9</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {sec.etfWeights.map((w) => (
+                    <span
+                      key={w.etfTicker}
+                      className="font-mono-num text-xs px-2 py-0.5 rounded border"
+                      style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
+                    >
+                      {w.etfTicker} {w.weightPct.toFixed(2)}%
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section
+          className="lg:col-span-5 rounded-xl border overflow-hidden"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+        >
+          <div className="px-5 py-3.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+            <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+              May / Nov Rebalancing Diff Tracker
+            </h2>
+          </div>
+          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {data.rebalancingDiffs.map((d) => {
+              const positive = d.weightDeltaPct >= 0;
+              return (
+                <div key={d.id} className="px-5 py-3.5 space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
+                      {d.etfTicker} · {d.changeType.replace('_', ' ')}
+                    </span>
+                    <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                      {d.detectedDate}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <Link to={`/stocks/${d.shareClassFigi}`} className="text-sm font-semibold hover:underline">
+                      <span className="font-mono-num mr-1.5">{d.primaryTicker}</span>
+                      {d.securityName}
+                    </Link>
+                    <span
+                      className="font-mono-num text-sm font-bold"
+                      style={{ color: positive ? 'var(--positive)' : 'var(--negative)' }}
+                    >
+                      {positive ? '+' : ''}
+                      {d.weightDeltaPct.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    {d.eventCycle} ({d.previousWeightPct.toFixed(2)}% → {d.newWeightPct.toFixed(2)}%)
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

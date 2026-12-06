@@ -1,0 +1,183 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import type { ScreenerRow } from '@/worker/db/repository';
+import { formatPct } from '@/shared/currency';
+
+type GroupMode = 'region' | 'gicsSector';
+type ColorMetric = 'dayChangePct' | 'fwdPe' | 'piotroskiFScore';
+
+interface ValueTreemapProps {
+  securities: ScreenerRow[];
+}
+
+function getTileColors(row: ScreenerRow, metric: ColorMetric): { bg: string; border: string; ink: string; sub: string } {
+  if (metric === 'dayChangePct') {
+    if (row.dayChangePct >= 1.2) return { bg: '#DCFCE7', border: '#86EFAC', ink: '#14532D', sub: '#166534' };
+    if (row.dayChangePct > 0) return { bg: '#F0FDF4', border: '#BBF7D0', ink: '#166534', sub: '#15803D' };
+    if (row.dayChangePct <= -0.8) return { bg: '#FEE2E2', border: '#FCA5A5', ink: '#7F1D1D', sub: '#991B1B' };
+    return { bg: '#FEF2F2', border: '#FECACA', ink: '#991B1B', sub: '#B91C1C' };
+  }
+  if (metric === 'fwdPe') {
+    if (row.fwdPe <= 9.0) return { bg: '#DBEAFE', border: '#93C5FD', ink: '#1E3A8A', sub: '#1D4ED8' };
+    if (row.fwdPe <= 13.0) return { bg: '#EFF6FF', border: '#BFDBFE', ink: '#1E40AF', sub: '#2563EB' };
+    return { bg: '#F1F5F9', border: '#CBD5E1', ink: '#0F172A', sub: '#475569' };
+  }
+  // piotroskiFScore
+  if (row.piotroskiFScore >= 8) return { bg: '#DCFCE7', border: '#86EFAC', ink: '#14532D', sub: '#166534' };
+  if (row.piotroskiFScore >= 6) return { bg: '#EFF6FF', border: '#BFDBFE', ink: '#1E3A8A', sub: '#1D4ED8' };
+  return { bg: '#FEF3C7', border: '#FCD34D', ink: '#78350F', sub: '#92400E' };
+}
+
+export function ValueTreemap({ securities }: ValueTreemapProps) {
+  const navigate = useNavigate();
+  const [groupBy, setGroupBy] = useState<GroupMode>('region');
+  const [metric, setMetric] = useState<ColorMetric>('dayChangePct');
+
+  const groups = new Map<string, ScreenerRow[]>();
+  for (const s of securities) {
+    const key = groupBy === 'region' ? s.region : s.gicsSector;
+    const list = groups.get(key) ?? [];
+    list.push(s);
+    groups.set(key, list);
+  }
+
+  const orderedGroups = Array.from(groups.entries()).sort((a, b) => {
+    const sumA = a[1].reduce((acc, s) => acc + s.marketCapUsdBillions, 0);
+    const sumB = b[1].reduce((acc, s) => acc + s.marketCapUsdBillions, 0);
+    return sumB - sumA;
+  });
+
+  return (
+    <div
+      className="rounded-xl border p-5"
+      style={{
+        background: 'var(--bg-surface)',
+        borderColor: 'var(--border-default)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+            Global Developed Value Universe Map
+          </h2>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+            Tile width weighted by USD Market Cap · Click any security to open Value-Trap Workbench
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}>
+            <button
+              type="button"
+              onClick={() => setGroupBy('region')}
+              className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
+              style={{
+                background: groupBy === 'region' ? 'var(--bg-surface)' : 'transparent',
+                color: groupBy === 'region' ? 'var(--accent-blue)' : 'var(--ink-muted)',
+              }}
+            >
+              By Region
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupBy('gicsSector')}
+              className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
+              style={{
+                background: groupBy === 'gicsSector' ? 'var(--bg-surface)' : 'transparent',
+                color: groupBy === 'gicsSector' ? 'var(--accent-blue)' : 'var(--ink-muted)',
+              }}
+            >
+              By Sector
+            </button>
+          </div>
+
+          <div className="inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}>
+            {(
+              [
+                ['dayChangePct', '1D %'],
+                ['fwdPe', 'Fwd P/E'],
+                ['piotroskiFScore', 'F-Score'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setMetric(id)}
+                className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
+                style={{
+                  background: metric === id ? 'var(--bg-surface)' : 'transparent',
+                  color: metric === id ? 'var(--accent-blue)' : 'var(--ink-muted)',
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {orderedGroups.map(([groupName, items]) => {
+          const totalCap = items.reduce((acc, s) => acc + s.marketCapUsdBillions, 0);
+          return (
+            <div key={groupName}>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+                  {groupName}
+                </span>
+                <span className="text-xs font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                  {items.length} stocks · ${totalCap.toFixed(0)}B
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {items.map((row) => {
+                  const colors = getTileColors(row, metric);
+                  const flexGrow = Math.max(1, Math.round(Math.sqrt(row.marketCapUsdBillions)));
+                  const metricText =
+                    metric === 'dayChangePct'
+                      ? formatPct(row.dayChangePct)
+                      : metric === 'fwdPe'
+                        ? `${row.fwdPe.toFixed(1)}x`
+                        : `F ${row.piotroskiFScore}/9`;
+
+                  return (
+                    <button
+                      key={row.shareClassFigi}
+                      type="button"
+                      onClick={() => navigate(`/stocks/${row.shareClassFigi}`)}
+                      className="rounded-lg border px-3 py-2.5 text-left cursor-pointer transition-transform hover:-translate-y-0.5 min-w-[116px]"
+                      style={{
+                        flexGrow,
+                        flexBasis: `${Math.max(118, Math.min(220, Math.round(row.marketCapUsdBillions * 0.45)))}px`,
+                        background: colors.bg,
+                        borderColor: colors.border,
+                      }}
+                      title={`${row.name} (${row.countryCode}) · Fwd P/E ${row.fwdPe}x · F-Score ${row.piotroskiFScore}/9`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono-num text-sm font-bold" style={{ color: colors.ink }}>
+                          {row.primaryListing.localTicker}
+                        </span>
+                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/70" style={{ color: colors.ink }}>
+                          {row.countryCode}
+                        </span>
+                      </div>
+                      <div className="text-xs truncate mt-0.5" style={{ color: colors.sub }}>
+                        {row.name}
+                      </div>
+                      <div className="flex items-center justify-between mt-1.5 text-xs font-mono-num font-bold" style={{ color: colors.ink }}>
+                        <span>{metricText}</span>
+                        <span className="text-[11px] font-medium opacity-80">{row.etfOverlapCount} ETFs</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
