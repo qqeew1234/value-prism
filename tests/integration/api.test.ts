@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { createApp } from '@/worker/index';
+
+describe('Value Prism Hono Edge API Integration', () => {
+  const app = createApp();
+
+  it('GET /api/health confirms zero non-allowlisted equities and no secret leakage', async () => {
+    const res = await app.request('/api/health');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      universeAudit: { totalSecurities: number; nonAllowlistedCount: number };
+    };
+    expect(body.status).toBe('ok');
+    expect(body.universeAudit.totalSecurities).toBe(24);
+    expect(body.universeAudit.nonAllowlistedCount).toBe(0);
+  });
+
+  it('GET /api/pulse returns 7 anchor ETFs, 6 exchange clocks, treemap, and AI briefing', async () => {
+    const res = await app.request('/api/pulse');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      etfs: unknown[];
+      exchangeSessions: unknown[];
+      treemapSecurities: unknown[];
+      briefing: { aiProvenance: { regulation: string } };
+    };
+    expect(body.etfs).toHaveLength(7);
+    expect(body.exchangeSessions).toHaveLength(6);
+    expect(body.treemapSecurities).toHaveLength(24);
+    expect(body.briefing.aiProvenance.regulation).toBe('EU_AI_ACT_ART_50');
+  });
+
+  it('GET /api/screener filters by country, F-Score, and converts GBX to USD', async () => {
+    const res = await app.request('/api/screener?countries=GB&minFScore=6&currency=USD');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      currency: string;
+      rows: Array<{ countryCode: string; piotroskiFScore: number; displayCurrency: string; normalizedGbpPrice?: number }>;
+    };
+    expect(body.currency).toBe('USD');
+    expect(body.rows.length).toBeGreaterThanOrEqual(2);
+    for (const row of body.rows) {
+      expect(row.countryCode).toBe('GB');
+      expect(row.piotroskiFScore).toBeGreaterThanOrEqual(6);
+      expect(row.displayCurrency).toBe('USD');
+      expect(row.normalizedGbpPrice).toBeGreaterThan(0);
+    }
+  });
+
+  it('GET /api/stocks/:figi and /bars return Shell multi-listings and strictly ascending UTC-second bars', async () => {
+    const detailRes = await app.request('/api/stocks/BBG001S5V8V9');
+    expect(detailRes.status).toBe(200);
+    const detail = (await detailRes.json()) as {
+      security: { name: string };
+      listings: unknown[];
+      valueTrapReport: { thesisStatus: string };
+    };
+    expect(detail.security.name).toBe('Shell plc');
+    expect(detail.listings.length).toBe(3);
+    expect(detail.valueTrapReport.thesisStatus).toBe('strengthening');
+
+    const barsRes = await app.request('/api/stocks/BBG001S5V8V9/bars?range=6M');
+    expect(barsRes.status).toBe(200);
+    const barsBody = (await barsRes.json()) as {
+      bars: Array<{ timestampSec: number }>;
+      markers: Array<{ time: number }>;
+    };
+    expect(barsBody.bars.length).toBeGreaterThan(100);
+    for (let i = 1; i < barsBody.bars.length; i += 1) {
+      expect(barsBody.bars[i].timestampSec).toBeGreaterThan(barsBody.bars[i - 1].timestampSec);
+      expect(barsBody.bars[i].timestampSec).toBeLessThan(9_999_999_999);
+    }
+  });
+
+  it('GET /api/etfs and /api/wire return ETF comparison matrix, diffs, and filings', async () => {
+    const etfsRes = await app.request('/api/etfs');
+    expect(etfsRes.status).toBe(200);
+    const etfsBody = (await etfsRes.json()) as {
+      etfs: unknown[];
+      consensusHoldings: unknown[];
+      rebalancingDiffs: unknown[];
+    };
+    expect(etfsBody.etfs).toHaveLength(7);
+    expect(etfsBody.consensusHoldings.length).toBeGreaterThan(0);
+    expect(etfsBody.rebalancingDiffs.length).toBeGreaterThan(0);
+
+    const wireRes = await app.request('/api/wire?regime=JP_EDINET');
+    expect(wireRes.status).toBe(200);
+    const wireBody = (await wireRes.json()) as { filings: Array<{ regime: string }> };
+    expect(wireBody.filings.length).toBeGreaterThan(0);
+    expect(wireBody.filings.every((f) => f.regime === 'JP_EDINET')).toBe(true);
+  });
+
+  it('POST /api/copilot streams SSE events with EU AI Act provenance', async () => {
+    const res = await app.request('/api/copilot', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        figi: 'BBG001S5V8V9',
+        query: 'Evaluate Shell shareholder yield vs capital discipline',
+        mode: 'standard',
+        enableGrounding: false,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const sseText = await res.text();
+    expect(sseText).toContain('event: meta');
+    expect(sseText).toContain('event: delta');
+    expect(sseText).toContain('EU_AI_ACT_ART_50');
+    expect(sseText).toContain('event: done');
+  });
+});

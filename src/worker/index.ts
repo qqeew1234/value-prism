@@ -1,8 +1,20 @@
 import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { z } from 'zod';
+import { getAllExchangeSessionStatuses } from '@/shared/timezone';
+import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/shared/compliance';
+import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
+import { ValuePrismRepository } from './db/repository';
+import { createCacheStore } from './lib/cache';
+import { logStructured } from './lib/logger';
+import { fetchEcbFxRates } from './services/fx/frankfurter';
+import { createMarketDataProvider } from './services/market-data';
+import { createGeminiClients } from './services/gemini/client';
+import { readGroundingQuota, streamCopilotResponse } from './services/gemini/copilot';
 
 export interface Env {
-  DB: D1Database;
-  VALUE_PRISM_KV: KVNamespace;
+  DB?: D1Database;
+  VALUE_PRISM_KV?: KVNamespace;
   GEMINI_API_KEY?: string;
   TWELVE_DATA_API_KEY?: string;
   EODHD_API_KEY?: string;
@@ -16,17 +28,407 @@ export interface Env {
   ENVIRONMENT?: string;
 }
 
-const app = new Hono<{ Bindings: Env }>();
-
-app.get('/api/health', (c) => {
-  return c.json({
-    service: 'value-prism',
-    status: 'ok',
-    runtime: 'cloudflare-workers',
-    timestamp: new Date().toISOString(),
-  });
+const ScreenerParamsSchema = z.object({
+  countries: z.string().optional(),
+  etfs: z.string().optional(),
+  styles: z.string().optional(),
+  minFScore: z.coerce.number().int().min(0).max(9).optional(),
+  maxFwdPe: z.coerce.number().positive().optional(),
+  maxPb: z.coerce.number().positive().optional(),
+  minFcfYield: z.coerce.number().optional(),
+  minShareholderYield: z.coerce.number().optional(),
+  thesisStatus: z.enum(['strengthening', 'intact', 'watch_caution', 'value_trap_risk']).optional(),
+  currency: z.enum(['NATIVE', 'USD']).default('NATIVE'),
+  sortBy: z
+    .enum([
+      'marketCapUsdBillions',
+      'fwdPe',
+      'pbRatio',
+      'evToCfo',
+      'fcfYieldPct',
+      'shareholderYieldPct',
+      'piotroskiFScore',
+      'etfOverlapCount',
+      'dayChangePct',
+    ])
+    .default('marketCapUsdBillions'),
+  sortDir: z.enum(['asc', 'desc']).default('desc'),
+  q: z.string().max(80).optional(),
 });
+
+const BarsParamsSchema = z.object({
+  listingId: z.string().optional(),
+  range: z.enum(['1M', '3M', '6M', '1Y']).default('6M'),
+});
+
+const WireParamsSchema = z.object({
+  catalystType: z.string().optional(),
+  regime: z.enum(['SEC_EDGAR', 'JP_EDINET', 'UK_RNS', 'EU_ESAP']).optional(),
+  country: z.string().optional(),
+  sentiment: z.enum(['positive', 'negative', 'mixed', 'neutral']).optional(),
+  q: z.string().max(80).optional(),
+});
+
+const CopilotBodySchema = z.object({
+  figi: z.string().max(32).optional(),
+  query: z.string().min(2).max(800),
+  mode: z.enum(['standard', 'deep']).default('standard'),
+  enableGrounding: z.boolean().default(false),
+});
+
+export function createApp() {
+  const app = new Hono<{ Bindings: Env }>();
+
+  app.get('/api/health', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const audit = await repo.auditAllowlistCompliance();
+    const provider = createMarketDataProvider(c.env ?? {}, cache);
+    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
+    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
+    const groundingQuota = await readGroundingQuota(cache, monthlyCap, dailyCap);
+
+    return c.json({
+      service: 'value-prism',
+      status: audit.nonAllowlistedCount === 0 ? 'ok' : 'degraded',
+      runtime: 'cloudflare-workers',
+      storage: c.env?.DB ? 'cloudflare-d1' : 'in-memory-seed',
+      cache: c.env?.VALUE_PRISM_KV ? 'cloudflare-kv' : 'in-memory',
+      marketDataProvider: provider.providerName,
+      geminiMode: c.env?.GEMINI_API_KEY ? 'live-api' : 'deterministic-fallback',
+      universeAudit: audit,
+      groundingQuota,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/pulse', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const [etfs, rows, briefing, news, filings, fx] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getScreenerRows({ currency: 'USD', sortBy: 'marketCapUsdBillions', sortDir: 'desc' }),
+      repo.getGlobalBriefing(),
+      repo.getNewsClusters(),
+      repo.getFilings(),
+      fetchEcbFxRates(cache),
+    ]);
+
+    return c.json({
+      etfs,
+      exchangeSessions: getAllExchangeSessionStatuses(),
+      briefing,
+      treemapSecurities: rows,
+      catalystWire: news,
+      recentFilings: filings.slice(0, 6),
+      fx,
+      compliance: {
+        disclaimer: PUBLISHER_EXCLUSION_DISCLAIMER,
+        universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+      },
+    });
+  });
+
+  app.get('/api/etfs', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [etfs, securities, holdings, listings, diffs] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getAllSecurities(),
+      repo.getAllHoldings(),
+      repo.getAllListings(),
+      repo.getRebalancingDiffs(),
+    ]);
+
+    const secMap = new Map(securities.map((s) => [s.id, s]));
+    const primaryListingMap = new Map<string, string>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryListingMap.has(l.securityId)) {
+        primaryListingMap.set(l.securityId, l.localTicker);
+      }
+    }
+
+    const sectorBreakdownByEtf: Record<string, Array<{ sector: string; weightPct: number }>> = {};
+    for (const etf of etfs) {
+      const etfHoldings = holdings.filter((h) => h.etfTicker === etf.ticker);
+      const totals = new Map<string, number>();
+      let sumWeight = 0;
+      for (const h of etfHoldings) {
+        const sec = secMap.get(h.securityId);
+        if (!sec) continue;
+        totals.set(sec.gicsSector, (totals.get(sec.gicsSector) ?? 0) + h.weightPct);
+        sumWeight += h.weightPct;
+      }
+      sectorBreakdownByEtf[etf.ticker] = Array.from(totals.entries())
+        .map(([sector, w]) => ({
+          sector,
+          weightPct: sumWeight > 0 ? Number(((w / sumWeight) * 100).toFixed(1)) : 0,
+        }))
+        .sort((a, b) => b.weightPct - a.weightPct);
+    }
+
+    const consensusHoldings = securities
+      .filter((s) => s.etfOverlapCount >= 3)
+      .sort((a, b) => b.etfOverlapCount - a.etfOverlapCount || b.marketCapUsdBillions - a.marketCapUsdBillions)
+      .map((s) => ({
+        ...s,
+        primaryTicker: primaryListingMap.get(s.id) ?? '',
+        etfWeights: holdings
+          .filter((h) => h.securityId === s.id)
+          .map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct }))
+          .sort((a, b) => b.weightPct - a.weightPct),
+      }));
+
+    return c.json({
+      etfs,
+      sectorBreakdownByEtf,
+      consensusHoldings,
+      rebalancingDiffs: diffs,
+      universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+    });
+  });
+
+  app.get('/api/screener', async (c) => {
+    const parsed = ScreenerParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid screener query parameters', issues: parsed.error.issues }, 400);
+    }
+    const p = parsed.data;
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const fx = await fetchEcbFxRates(cache);
+
+    const rows = await repo.getScreenerRows(
+      {
+        countries: p.countries ? p.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
+        etfs: p.etfs ? p.etfs.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
+        styles: p.styles ? (p.styles.split(',').map((s) => s.trim()).filter(Boolean) as ValueStyleTag[]) : undefined,
+        minFScore: p.minFScore,
+        maxFwdPe: p.maxFwdPe,
+        maxPb: p.maxPb,
+        minFcfYield: p.minFcfYield,
+        minShareholderYield: p.minShareholderYield,
+        thesisStatus: p.thesisStatus as ThesisStatus | undefined,
+        currency: p.currency,
+        sortBy: p.sortBy,
+        sortDir: p.sortDir,
+        q: p.q,
+      },
+      fx.rates,
+    );
+
+    return c.json({
+      count: rows.length,
+      currency: p.currency,
+      fx,
+      rows,
+    });
+  });
+
+  app.get('/api/stocks/:figi', async (c) => {
+    const figi = c.req.param('figi');
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const [securities, listings, holdings, reports, news, filings, fx] = await Promise.all([
+      repo.getAllSecurities(),
+      repo.getAllListings(),
+      repo.getAllHoldings(),
+      repo.getValueTrapReports(),
+      repo.getNewsClusters(),
+      repo.getFilings(),
+      fetchEcbFxRates(cache),
+    ]);
+
+    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    if (!security) {
+      return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
+    }
+
+    const secListings = listings.filter((l) => l.securityId === security.id);
+    const secHoldings = holdings
+      .filter((h) => h.securityId === security.id)
+      .sort((a, b) => b.weightPct - a.weightPct);
+    const valueTrapReport = reports.get(security.id) ?? null;
+    const secNews = news.filter((n) => n.primarySecurityId === security.id);
+    const secFilings = filings.filter((f) => f.securityId === security.id);
+
+    const sectorPeers = securities
+      .filter((s) => s.gicsSector === security.gicsSector)
+      .sort((a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions)
+      .map((p) => {
+        const primary = listings.find((l) => l.securityId === p.id && l.isPrimary) ?? listings.find((l) => l.securityId === p.id);
+        return {
+          ...p,
+          primaryTicker: primary?.localTicker ?? '',
+          primaryMic: primary?.mic ?? '',
+          thesisStatus: reports.get(p.id)?.thesisStatus ?? 'intact',
+        };
+      });
+
+    const median = (nums: number[]) => {
+      const valid = nums.filter((n) => n > 0).sort((a, b) => a - b);
+      if (valid.length === 0) return 0;
+      const mid = Math.floor(valid.length / 2);
+      return valid.length % 2 === 0 ? Number(((valid[mid - 1] + valid[mid]) / 2).toFixed(2)) : valid[mid];
+    };
+
+    const sectorMedians = {
+      fwdPe: median(sectorPeers.map((p) => p.fwdPe)),
+      pbRatio: median(sectorPeers.map((p) => p.pbRatio)),
+      evToCfo: median(sectorPeers.map((p) => p.evToCfo)),
+      fcfYieldPct: median(sectorPeers.map((p) => p.fcfYieldPct)),
+      shareholderYieldPct: median(sectorPeers.map((p) => p.shareholderYieldPct)),
+    };
+
+    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
+    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
+    const groundingQuota = await readGroundingQuota(cache, monthlyCap, dailyCap);
+
+    return c.json({
+      security,
+      listings: secListings,
+      etfHoldings: secHoldings,
+      valueTrapReport,
+      sectorMedians,
+      peers: sectorPeers,
+      news: secNews,
+      filings: secFilings,
+      fx,
+      groundingQuota,
+    });
+  });
+
+  app.get('/api/stocks/:figi/bars', async (c) => {
+    const figi = c.req.param('figi');
+    const parsed = BarsParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid bars query parameters', issues: parsed.error.issues }, 400);
+    }
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const result = await repo.getBarsAndMarkers(figi, parsed.data.listingId, parsed.data.range);
+    if (!result) {
+      return c.json({ error: `Bars not found for ${figi}` }, 404);
+    }
+    return c.json(result);
+  });
+
+  app.get('/api/wire', async (c) => {
+    const parsed = WireParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid wire query parameters', issues: parsed.error.issues }, 400);
+    }
+    const p = parsed.data;
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [allNews, allFilings] = await Promise.all([repo.getNewsClusters(), repo.getFilings()]);
+
+    const news = allNews.filter((n) => {
+      if (p.catalystType && n.catalystType !== p.catalystType) return false;
+      if (p.country && n.countryCode !== p.country.toUpperCase()) return false;
+      if (p.sentiment && n.fundamentalImpact !== p.sentiment) return false;
+      if (p.q && p.q.trim()) {
+        const needle = p.q.trim().toLowerCase();
+        if (!`${n.englishHeadline} ${n.securityName} ${n.primaryTicker}`.toLowerCase().includes(needle)) return false;
+      }
+      return true;
+    });
+
+    const filings = allFilings.filter((f) => {
+      if (p.regime && f.regime !== p.regime) return false;
+      if (p.catalystType && f.catalystTag !== p.catalystType) return false;
+      if (p.country && f.countryCode !== p.country.toUpperCase()) return false;
+      if (p.q && p.q.trim()) {
+        const needle = p.q.trim().toLowerCase();
+        if (!`${f.title} ${f.securityName} ${f.primaryTicker} ${f.docCode}`.toLowerCase().includes(needle)) return false;
+      }
+      return true;
+    });
+
+    return c.json({ news, filings });
+  });
+
+  app.post('/api/copilot', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = CopilotBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid copilot request body', issues: parsed.error.issues }, 400);
+    }
+
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const clientIp = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local-dev';
+    const rateKey = `ratelimit:copilot:${clientIp}:${new Date().toISOString().slice(0, 13)}`;
+    const hits = await cache.increment(rateKey, 3600);
+    if (hits > 60) {
+      return c.json({ error: 'Copilot hourly rate limit exceeded. Please try again later.' }, 429);
+    }
+
+    const repo = new ValuePrismRepository(c.env?.DB);
+    let context = {};
+    if (parsed.data.figi) {
+      const [securities, listings, holdings, reports, news, filings] = await Promise.all([
+        repo.getAllSecurities(),
+        repo.getAllListings(),
+        repo.getAllHoldings(),
+        repo.getValueTrapReports(),
+        repo.getNewsClusters(),
+        repo.getFilings(),
+      ]);
+      const security = securities.find((s) => s.shareClassFigi === parsed.data.figi || s.id === parsed.data.figi);
+      if (security) {
+        context = {
+          security,
+          listings: listings.filter((l) => l.securityId === security.id),
+          etfWeights: holdings
+            .filter((h) => h.securityId === security.id)
+            .map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct })),
+          filings: filings.filter((f) => f.securityId === security.id),
+          news: news.filter((n) => n.primarySecurityId === security.id),
+          valueTrapReport: reports.get(security.id) ?? null,
+        };
+      }
+    }
+
+    const clients = createGeminiClients(c.env?.GEMINI_API_KEY);
+    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
+    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
+
+    return streamSSE(c, async (stream) => {
+      for await (const event of streamCopilotResponse({
+        query: parsed.data.query,
+        mode: parsed.data.mode,
+        enableGrounding: parsed.data.enableGrounding,
+        context,
+        clients,
+        cache,
+        monthlyCap,
+        dailyCap,
+      })) {
+        await stream.writeSSE({
+          event: event.type,
+          data: JSON.stringify(event.data),
+        });
+      }
+    });
+  });
+
+  return app;
+}
+
+const app = createApp();
 
 export default {
   fetch: app.fetch,
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        const cache = createCacheStore(env.VALUE_PRISM_KV);
+        const repo = new ValuePrismRepository(env.DB);
+        await repo.init();
+        const fx = await fetchEcbFxRates(cache);
+        logStructured('info', 'scheduled_universe_sync', {
+          cron: controller.cron,
+          fxDate: fx.asOfDate,
+          fxProvider: fx.provider,
+        });
+      })(),
+    );
+  },
 };
