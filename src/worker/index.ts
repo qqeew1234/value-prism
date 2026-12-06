@@ -6,11 +6,11 @@ import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/s
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
 import { createCacheStore } from './lib/cache';
-import { logStructured } from './lib/logger';
 import { fetchEcbFxRates } from './services/fx/frankfurter';
 import { createMarketDataProvider } from './services/market-data';
 import { createGeminiClients } from './services/gemini/client';
 import { readGroundingQuota, streamCopilotResponse } from './services/gemini/copilot';
+import { ALL_SYNC_STAGES, runDailyUniverseSync } from './services/sync/pipeline';
 
 export interface Env {
   DB?: D1Database;
@@ -25,7 +25,31 @@ export interface Env {
   EDINET_API_KEY?: string;
   GROUNDING_MONTHLY_CAP?: string;
   GROUNDING_DAILY_CAP?: string;
+  SYNC_ADMIN_TOKEN?: string;
   ENVIRONMENT?: string;
+}
+
+const SyncJobBodySchema = z.object({
+  stages: z
+    .array(z.enum(['fx_ecb', 'quotes', 'filings', 'news_gemini', 'value_trap_refresh', 'daily_briefing']))
+    .optional(),
+  maxReportsRefresh: z.number().int().min(1).max(10).default(3),
+});
+
+async function verifySyncTokenConstantTime(provided: string | undefined, expected: string): Promise<boolean> {
+  if (!provided) return false;
+  const enc = new TextEncoder();
+  const [aBuf, bBuf] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(provided)),
+    crypto.subtle.digest('SHA-256', enc.encode(expected)),
+  ]);
+  const a = new Uint8Array(aBuf);
+  const b = new Uint8Array(bBuf);
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
 }
 
 const ScreenerParamsSchema = z.object({
@@ -409,6 +433,57 @@ export function createApp() {
     });
   });
 
+  app.get('/api/sync/status', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
+    const recentRuns = await repo.getRecentSyncRuns(8);
+    const latestCachedRaw = await cache.get('sync:latest');
+    const latestCached = latestCachedRaw ? JSON.parse(latestCachedRaw) : null;
+    const provider = createMarketDataProvider(c.env ?? {}, cache);
+
+    return c.json({
+      cronSchedule: '0 6 * * 1-5',
+      stages: ALL_SYNC_STAGES,
+      tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
+      adapters: {
+        fx: 'frankfurter-ecb-live',
+        marketData: provider.providerName,
+        news: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
+        secEdgar: c.env?.SEC_EDGAR_USER_AGENT ? 'configured' : 'seeded-fallback',
+        japanEdinet: c.env?.EDINET_API_KEY ? 'edinet-v2-live' : 'seeded-fallback',
+        gemini: c.env?.GEMINI_API_KEY ? 'gemini-2026-live' : 'deterministic-fallback',
+      },
+      latestRun: recentRuns[0] ?? latestCached,
+      recentRuns,
+    });
+  });
+
+  app.post('/api/jobs/sync', async (c) => {
+    const expectedToken = c.env?.SYNC_ADMIN_TOKEN;
+    if (expectedToken) {
+      const provided = c.req.header('x-sync-token');
+      const valid = await verifySyncTokenConstantTime(provided, expectedToken);
+      if (!valid) {
+        return c.json({ error: 'Unauthorized sync trigger' }, 401);
+      }
+    }
+
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = SyncJobBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid sync job parameters', issues: parsed.error.issues }, 400);
+    }
+
+    const result = await runDailyUniverseSync({
+      env: c.env ?? {},
+      triggerSource: 'manual_api',
+      stages: parsed.data.stages,
+      maxReportsRefresh: parsed.data.maxReportsRefresh,
+    });
+
+    return c.json(result);
+  });
+
   return app;
 }
 
@@ -416,19 +491,12 @@ const app = createApp();
 
 export default {
   fetch: app.fetch,
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      (async () => {
-        const cache = createCacheStore(env.VALUE_PRISM_KV);
-        const repo = new ValuePrismRepository(env.DB);
-        await repo.init();
-        const fx = await fetchEcbFxRates(cache);
-        logStructured('info', 'scheduled_universe_sync', {
-          cron: controller.cron,
-          fxDate: fx.asOfDate,
-          fxProvider: fx.provider,
-        });
-      })(),
+      runDailyUniverseSync({
+        env,
+        triggerSource: 'cron',
+      }),
     );
   },
 };

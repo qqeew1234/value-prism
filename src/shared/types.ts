@@ -249,3 +249,37 @@ export interface DailyBriefing {
   aiProvenance: AiProvenance;
   asOfDate: string;
 }
+
+export type SyncStage =
+  | 'fx_ecb'
+  | 'quotes'
+  | 'filings'
+  | 'news_gemini'
+  | 'value_trap_refresh'
+  | 'daily_briefing';
+
+export interface SyncStageResult {
+  stage: SyncStage;
+  status: 'ok' | 'skipped' | 'fallback' | 'error';
+  count: number;
+  detail: string;
+  durationMs: number;
+}
+
+export interface SyncRunRecord {
+  id: string;
+  triggerSource: 'cron' | 'manual_api';
+  status: 'completed' | 'partial' | 'failed';
+  startedAt: string;
+  completedAt: string;
+  fxUpdated: number;
+  quotesUpdated: number;
+  newsIngested: number;
+  newsGatedOut: number;
+  newsClustersUpserted: number;
+  filingsUpserted: number;
+  briefingsUpdated: number;
+  reportsRefreshed: number;
+  allowlistRejected: number;
+  stepSummary: SyncStageResult[];
+}

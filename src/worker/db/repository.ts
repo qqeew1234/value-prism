@@ -1,4 +1,5 @@
 import { validateDevelopedEquity } from '@/shared/allowlist';
+import { enforceEuDsmSnippet } from '@/shared/compliance';
 import { convertCurrency, normalizeLondonPence } from '@/shared/currency';
 import type {
   AnchorEtf,
@@ -7,11 +8,14 @@ import type {
   DailyBriefing,
   EtfHoldingSnapshot,
   ExchangeListing,
+  FxRate,
   NewsEventCluster,
   NewsSourceArticle,
   RebalancingDiff,
   RegulatoryFiling,
   Security,
+  SyncRunRecord,
+  SyncStageResult,
   ThesisStatus,
   ValueStyleTag,
   ValueTrapReport,
@@ -477,5 +481,253 @@ export class ValuePrismRepository {
       }
     }
     return { totalSecurities: securities.length, nonAllowlistedCount };
+  }
+
+  async upsertFxRates(rates: FxRate[]): Promise<number> {
+    if (rates.length === 0) return 0;
+    if (!this.db) return rates.length;
+    await this.init();
+    const stmts = rates.map((fx) =>
+      this.db!
+        .prepare(
+          `INSERT OR REPLACE INTO fx_rates (base_currency, quote_currency, rate, provider, as_of_date)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .bind(fx.baseCurrency, fx.quoteCurrency, fx.rate, fx.provider, fx.asOfDate),
+    );
+    await this.db.batch(stmts);
+    return rates.length;
+  }
+
+  async updateListingQuotes(
+    updates: Array<{ mic: string; ticker: string; price: number; dayChangePct: number; updatedAt: string }>,
+  ): Promise<number> {
+    if (updates.length === 0) return 0;
+    if (!this.db) return updates.length;
+    await this.init();
+    const stmts: D1PreparedStatement[] = [];
+    for (const u of updates) {
+      stmts.push(
+        this.db
+          .prepare(
+            `UPDATE exchange_listings SET last_price = ?, day_change_pct = ? WHERE mic = ? AND local_ticker = ?`,
+          )
+          .bind(u.price, u.dayChangePct, u.mic, u.ticker),
+      );
+      stmts.push(
+        this.db
+          .prepare(
+            `UPDATE securities SET day_change_pct = ?, updated_at = ?
+             WHERE id IN (SELECT security_id FROM exchange_listings WHERE mic = ? AND local_ticker = ? AND is_primary = 1)`,
+          )
+          .bind(u.dayChangePct, u.updatedAt, u.mic, u.ticker),
+      );
+    }
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
+    return updates.length;
+  }
+
+  async upsertNewsClusters(clusters: Array<NewsEventCluster & { embedding?: number[] }>): Promise<number> {
+    if (clusters.length === 0) return 0;
+    // Validate every source article against EU DSM Art. 15 before persistence
+    const validated = clusters.map((c) => ({
+      ...c,
+      sources: c.sources.map((s) => ({
+        ...s,
+        ...enforceEuDsmSnippet({
+          title: s.title,
+          shortSnippet: s.shortSnippet,
+          canonicalUrl: s.canonicalUrl,
+          sourceDomain: s.sourceDomain,
+          language: s.language,
+          publishedAt: s.publishedAt,
+        }),
+      })),
+    }));
+
+    if (!this.db) return validated.length;
+    await this.init();
+    const stmts: D1PreparedStatement[] = [];
+    for (const cluster of validated) {
+      stmts.push(
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO news_event_clusters (id, primary_security_id, primary_ticker, security_name, share_class_figi, country_code, english_headline, catalyst_type, sentiment_score, fundamental_impact, value_factor_affected, ai_summary_bullets_json, ai_provenance_json, embedding_json, first_seen_at, last_updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            cluster.id,
+            cluster.primarySecurityId,
+            cluster.primaryTicker,
+            cluster.securityName,
+            cluster.shareClassFigi,
+            cluster.countryCode,
+            cluster.englishHeadline,
+            cluster.catalystType,
+            cluster.sentimentScore,
+            cluster.fundamentalImpact,
+            cluster.valueFactorAffected,
+            JSON.stringify(cluster.aiSummaryBullets),
+            JSON.stringify(cluster.aiProvenance),
+            cluster.embedding ? JSON.stringify(cluster.embedding) : null,
+            cluster.firstSeenAt,
+            cluster.lastUpdatedAt,
+          ),
+      );
+      for (const src of cluster.sources) {
+        stmts.push(
+          this.db
+            .prepare(
+              `INSERT OR REPLACE INTO news_source_articles (id, cluster_id, title, short_snippet, canonical_url, source_domain, language, published_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(
+              src.id,
+              cluster.id,
+              src.title,
+              src.shortSnippet,
+              src.canonicalUrl,
+              src.sourceDomain,
+              src.language,
+              src.publishedAt,
+            ),
+        );
+      }
+    }
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
+    return validated.length;
+  }
+
+  async upsertRegulatoryFilings(filings: RegulatoryFiling[]): Promise<number> {
+    if (filings.length === 0) return 0;
+    if (!this.db) return filings.length;
+    await this.init();
+    const stmts = filings.map((f) =>
+      this.db!
+        .prepare(
+          `INSERT OR REPLACE INTO regulatory_filings (id, security_id, share_class_figi, primary_ticker, security_name, country_code, regime, doc_code, title, filed_at, source_url, catalyst_tag, insider_cluster_count, ai_summary, ai_provenance_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          f.id,
+          f.securityId,
+          f.shareClassFigi,
+          f.primaryTicker,
+          f.securityName,
+          f.countryCode,
+          f.regime,
+          f.docCode,
+          f.title,
+          f.filedAt,
+          f.sourceUrl,
+          f.catalystTag,
+          f.insiderClusterCount ?? null,
+          f.aiSummary,
+          JSON.stringify(f.aiProvenance),
+        ),
+    );
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
+    return filings.length;
+  }
+
+  async upsertValueTrapReport(report: ValueTrapReport): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO value_trap_reports (id, security_id, thesis_status, report_json, ai_provenance_json, generated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        report.id,
+        report.securityId,
+        report.thesisStatus,
+        JSON.stringify(report),
+        JSON.stringify(report.aiProvenance),
+        report.generatedAt,
+      )
+      .run();
+  }
+
+  async upsertDailyBriefing(briefing: DailyBriefing): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO daily_briefings (id, scope, title, summary, key_takeaways_json, session_highlights_json, ai_provenance_json, as_of_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        briefing.id,
+        briefing.scope,
+        briefing.title,
+        briefing.summary,
+        JSON.stringify(briefing.keyTakeaways),
+        JSON.stringify(briefing.sessionHighlights),
+        JSON.stringify(briefing.aiProvenance),
+        briefing.asOfDate,
+      )
+      .run();
+  }
+
+  async recordSyncRun(run: SyncRunRecord): Promise<void> {
+    if (!this.db) return;
+    await this.init();
+    await this.db
+      .prepare(
+        `INSERT OR REPLACE INTO sync_runs (id, trigger_source, status, started_at, completed_at, fx_updated, quotes_updated, news_ingested, news_gated_out, news_clusters_upserted, filings_upserted, briefings_updated, reports_refreshed, allowlist_rejected, step_summary_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        run.id,
+        run.triggerSource,
+        run.status,
+        run.startedAt,
+        run.completedAt,
+        run.fxUpdated,
+        run.quotesUpdated,
+        run.newsIngested,
+        run.newsGatedOut,
+        run.newsClustersUpserted,
+        run.filingsUpserted,
+        run.briefingsUpdated,
+        run.reportsRefreshed,
+        run.allowlistRejected,
+        JSON.stringify(run.stepSummary),
+      )
+      .run();
+  }
+
+  async getRecentSyncRuns(limit = 10): Promise<SyncRunRecord[]> {
+    if (!this.db) return [];
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT ?')
+      .bind(limit)
+      .all<Record<string, unknown>>();
+
+    return results.map((r) => ({
+      id: String(r.id),
+      triggerSource: String(r.trigger_source) as SyncRunRecord['triggerSource'],
+      status: String(r.status) as SyncRunRecord['status'],
+      startedAt: String(r.started_at),
+      completedAt: String(r.completed_at),
+      fxUpdated: Number(r.fx_updated),
+      quotesUpdated: Number(r.quotes_updated),
+      newsIngested: Number(r.news_ingested),
+      newsGatedOut: Number(r.news_gated_out),
+      newsClustersUpserted: Number(r.news_clusters_upserted),
+      filingsUpserted: Number(r.filings_upserted),
+      briefingsUpdated: Number(r.briefings_updated),
+      reportsRefreshed: Number(r.reports_refreshed),
+      allowlistRejected: Number(r.allowlist_rejected),
+      stepSummary: JSON.parse(String(r.step_summary_json)) as SyncStageResult[],
+    }));
   }
 }

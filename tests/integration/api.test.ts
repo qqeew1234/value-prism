@@ -110,4 +110,44 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(sseText).toContain('EU_AI_ACT_ART_50');
     expect(sseText).toContain('event: done');
   });
+
+  it('GET /api/sync/status and POST /api/jobs/sync execute batch sync and enforce SYNC_ADMIN_TOKEN', async () => {
+    const statusRes = await app.request('/api/sync/status');
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      cronSchedule: string;
+      stages: string[];
+      adapters: Record<string, string>;
+    };
+    expect(statusBody.cronSchedule).toBe('0 6 * * 1-5');
+    expect(statusBody.stages).toHaveLength(6);
+
+    // Protected mode: reject missing/wrong token with 401
+    const unauthRes = await app.request(
+      '/api/jobs/sync',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-token': 'wrong-token' },
+        body: JSON.stringify({ stages: ['fx_ecb'] }),
+      },
+      { SYNC_ADMIN_TOKEN: 'super-secret-sync-token' },
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // Valid token executes cleanly
+    const authRes = await app.request(
+      '/api/jobs/sync',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-token': 'super-secret-sync-token' },
+        body: JSON.stringify({ stages: ['fx_ecb', 'daily_briefing'] }),
+      },
+      { SYNC_ADMIN_TOKEN: 'super-secret-sync-token' },
+    );
+    expect(authRes.status).toBe(200);
+    const syncBody = (await authRes.json()) as { status: string; briefingsUpdated: number; fxUpdated: number };
+    expect(syncBody.status).toBe('completed');
+    expect(syncBody.fxUpdated).toBeGreaterThan(0);
+    expect(syncBody.briefingsUpdated).toBe(1);
+  });
 });

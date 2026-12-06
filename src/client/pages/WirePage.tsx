@@ -1,23 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, FileCheck2, Newspaper } from 'lucide-react';
+import { ExternalLink, FileCheck2, Newspaper, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
-import type { FilingRegime, NewsEventCluster, RegulatoryFiling } from '@/shared/types';
+import type { FilingRegime, NewsEventCluster, RegulatoryFiling, SyncRunRecord } from '@/shared/types';
 
 interface WireResponse {
   news: NewsEventCluster[];
   filings: RegulatoryFiling[];
 }
 
+interface SyncStatusResponse {
+  cronSchedule: string;
+  adapters: Record<string, string>;
+  latestRun: SyncRunRecord | null;
+  recentRuns: SyncRunRecord[];
+}
+
 export function WirePage() {
   const { t } = useI18n();
   const [data, setData] = useState<WireResponse>({ news: [], filings: [] });
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [regime, setRegime] = useState<'' | FilingRegime>('');
   const [catalystType, setCatalystType] = useState('');
   const [q, setQ] = useState('');
 
-  useEffect(() => {
+  const loadWire = useCallback(() => {
     const params = new URLSearchParams();
     if (regime) params.set('regime', regime);
     if (catalystType) params.set('catalystType', catalystType);
@@ -29,16 +38,134 @@ export function WirePage() {
       .catch(() => {});
   }, [regime, catalystType, q]);
 
+  const loadSyncStatus = useCallback(() => {
+    fetch('/api/sync/status')
+      .then((r) => r.json() as Promise<SyncStatusResponse>)
+      .then((d) => setSyncStatus(d))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadWire();
+  }, [loadWire]);
+
+  useEffect(() => {
+    loadSyncStatus();
+  }, [loadSyncStatus]);
+
+  const handleManualSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      await fetch('/api/jobs/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxReportsRefresh: 3 }),
+      });
+      loadSyncStatus();
+      loadWire();
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold" style={{ color: 'var(--ink-primary)' }}>
-          {t('wire.title')}
-        </h1>
-        <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-          {t('wire.subtitle')}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+            {t('wire.title')}
+          </h1>
+          <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+            {t('wire.subtitle')}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleManualSync}
+          disabled={syncing}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
+          style={{ background: 'var(--accent-blue)' }}
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <span>{syncing ? 'Running 6-Stage Sync…' : 'Run Batch Sync Now'}</span>
+        </button>
       </div>
+
+      {/* 6-Stage Batch Pipeline Status Strip */}
+      {syncStatus && (
+        <section
+          className="rounded-xl border p-4 space-y-3"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+                Daily Ingestion & Gemini Batch Pipeline
+              </span>
+              <span className="font-mono-num px-2 py-0.5 rounded border" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
+                Cron: {syncStatus.cronSchedule} UTC
+              </span>
+            </div>
+            {syncStatus.latestRun ? (
+              <span className="inline-flex items-center gap-1.5 font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
+                {syncStatus.latestRun.status === 'completed' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--positive)' }} aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--warning)' }} aria-hidden="true" />
+                )}
+                Last run ({syncStatus.latestRun.triggerSource}): {syncStatus.latestRun.completedAt.slice(0, 19).replace('T', ' ')} UTC
+              </span>
+            ) : (
+              <span style={{ color: 'var(--ink-muted)' }}>No batch sync executed yet in this D1 instance</span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2 text-xs">
+            {Object.entries(syncStatus.adapters).map(([k, v]) => (
+              <span
+                key={k}
+                className="px-2.5 py-1 rounded-md border font-mono-num"
+                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
+              >
+                {k}: <strong style={{ color: v.includes('live') ? 'var(--positive)' : 'var(--ink-primary)' }}>{v}</strong>
+              </span>
+            ))}
+          </div>
+
+          {syncStatus.latestRun && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+              {syncStatus.latestRun.stepSummary.map((st) => (
+                <div
+                  key={st.stage}
+                  className="rounded-lg border px-2.5 py-2 text-xs"
+                  style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center justify-between font-mono-num font-bold">
+                    <span>{st.stage}</span>
+                    <span
+                      style={{
+                        color:
+                          st.status === 'ok'
+                            ? 'var(--positive)'
+                            : st.status === 'error'
+                              ? 'var(--negative)'
+                              : 'var(--ink-muted)',
+                      }}
+                    >
+                      {st.status}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                    {st.count} items · {st.durationMs}ms
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Filters */}
       <section
