@@ -11,6 +11,7 @@ const StockWorkbenchPage = lazy(() =>
   import('./pages/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
 );
 const EtfsPage = lazy(() => import('./pages/EtfsPage').then((m) => ({ default: m.EtfsPage })));
+const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })));
 const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
 
 function RouteFallback() {
@@ -34,6 +35,7 @@ export default function App() {
                 <Route path="/screener" element={<ScreenerPage />} />
                 <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
                 <Route path="/etfs" element={<EtfsPage />} />
+                <Route path="/etfs/:ticker" element={<EtfDetailPage />} />
                 <Route path="/wire" element={<WirePage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

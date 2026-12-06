@@ -221,7 +221,7 @@ export function StockWorkbenchPage() {
               {etfHoldings.map((h) => (
                 <Link
                   key={h.id}
-                  to={`/screener?etfs=${h.etfTicker}`}
+                  to={`/etfs/${h.etfTicker}`}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono-num border hover:opacity-80"
                   style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
                 >

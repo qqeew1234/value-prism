@@ -25,10 +25,15 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await expect(page.locator('canvas').first()).toBeVisible();
     await expect(page.getByText(/Gemini Live API Disabled/i)).toBeVisible();
 
-    // 4. Anchor ETFs (/etfs)
+    // 4. Anchor ETFs (/etfs) -> click IWVL -> dedicated /etfs/IWVL detail page -> Open in Screener
     await page.goto('/etfs');
     await expect(page.getByRole('heading', { name: /Anchor Global Value ETFs/i })).toBeVisible();
     await expect(page.getByText('Indexed / Declared')).toBeVisible();
+    await page.locator('table a[href="/etfs/IWVL"]').first().click();
+    await expect(page).toHaveURL(/\/etfs\/IWVL$/);
+    await expect(page.getByText('GICS Sector Allocation (Indexed Constituents)')).toBeVisible();
+    await page.getByRole('link', { name: 'Open Holdings in Screener' }).click();
+    await expect(page).toHaveURL(/\/screener\?etfs=IWVL$/);
 
     // 5. Catalyst Wire (/wire)
     await page.goto('/wire');

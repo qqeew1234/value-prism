@@ -252,6 +252,93 @@ export function createApp() {
     });
   });
 
+  app.get('/api/etfs/:ticker', async (c) => {
+    const ticker = c.req.param('ticker').trim().toUpperCase();
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [etfs, securities, holdings, listings, diffs, reports] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getAllSecurities(),
+      repo.getAllHoldings(),
+      repo.getAllListings(),
+      repo.getRebalancingDiffs(),
+      repo.getValueTrapReports(),
+    ]);
+
+    const etf = etfs.find((e) => e.ticker.toUpperCase() === ticker);
+    if (!etf) {
+      return c.json({ error: `Anchor ETF not found: ${ticker}` }, 404);
+    }
+
+    const secMap = new Map(securities.map((s) => [s.id, s]));
+    const primaryBySec = new Map<string, (typeof listings)[number]>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryBySec.has(l.securityId)) {
+        primaryBySec.set(l.securityId, l);
+      }
+    }
+
+    const etfHoldingsRaw = holdings
+      .filter((h) => h.etfTicker.toUpperCase() === ticker)
+      .sort((a, b) => b.weightPct - a.weightPct);
+
+    const sectorTotals = new Map<string, number>();
+    const countryTotals = new Map<string, { region: string; count: number; weight: number }>();
+    let totalWeight = 0;
+
+    const enrichedHoldings = etfHoldingsRaw
+      .map((h) => {
+        const sec = secMap.get(h.securityId);
+        const primary = primaryBySec.get(h.securityId);
+        if (!sec || !primary) return null;
+
+        totalWeight += h.weightPct;
+        sectorTotals.set(sec.gicsSector, (sectorTotals.get(sec.gicsSector) ?? 0) + h.weightPct);
+        const cEntry = countryTotals.get(sec.countryCode) ?? { region: sec.region, count: 0, weight: 0 };
+        cEntry.count += 1;
+        cEntry.weight += h.weightPct;
+        countryTotals.set(sec.countryCode, cEntry);
+
+        return {
+          ...sec,
+          primaryListing: primary,
+          thesisStatus: reports.get(sec.id)?.thesisStatus ?? 'intact',
+          weightPct: h.weightPct,
+          marketValueUsdMillions: h.marketValueUsdMillions,
+          sharesHeld: h.sharesHeld,
+          asOfDate: h.asOfDate,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const sectorBreakdown = Array.from(sectorTotals.entries())
+      .map(([sector, w]) => ({
+        sector,
+        weightPct: totalWeight > 0 ? Number(((w / totalWeight) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.weightPct - a.weightPct);
+
+    const countryBreakdown = Array.from(countryTotals.entries())
+      .map(([countryCode, info]) => ({
+        countryCode,
+        region: info.region,
+        count: info.count,
+        weightPct: totalWeight > 0 ? Number(((info.weight / totalWeight) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.weightPct - a.weightPct);
+
+    const etfDiffs = diffs.filter((d) => d.etfTicker.toUpperCase() === ticker);
+
+    return c.json({
+      etf: { ...etf, indexedHoldingsCount: enrichedHoldings.length },
+      sectorBreakdown,
+      countryBreakdown,
+      holdings: enrichedHoldings,
+      rebalancingDiffs: etfDiffs,
+      peerEtfs: etfs,
+      universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+    });
+  });
+
   app.get('/api/search', async (c) => {
     const parsed = SearchParamsSchema.safeParse(c.req.query());
     if (!parsed.success) {

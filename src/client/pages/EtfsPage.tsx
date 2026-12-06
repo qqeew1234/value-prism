@@ -64,12 +64,14 @@ export function EtfsPage() {
               {data.etfs.map((etf) => (
                 <tr key={etf.ticker} style={{ height: 54 }}>
                   <td className="py-3 px-4">
-                    <Link to={`/screener?etfs=${etf.ticker}`} className="font-mono-num font-bold hover:underline" style={{ color: 'var(--accent-blue)' }}>
-                      {etf.ticker}
+                    <Link to={`/etfs/${etf.ticker}`} className="group block">
+                      <span className="font-mono-num font-bold group-hover:underline" style={{ color: 'var(--accent-blue)' }}>
+                        {etf.ticker}
+                      </span>
+                      <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                        {etf.name} · <span style={{ color: 'var(--ink-muted)' }}>{etf.issuer}</span>
+                      </div>
                     </Link>
-                    <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                      {etf.name} · <span style={{ color: 'var(--ink-muted)' }}>{etf.issuer}</span>
-                    </div>
                   </td>
                   <td className="py-3 px-3">
                     <span

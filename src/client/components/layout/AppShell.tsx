@@ -103,7 +103,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             return (
               <Link
                 key={etf.ticker}
-                to={`/screener?etfs=${etf.ticker}`}
+                to={`/etfs/${etf.ticker}`}
                 className="inline-flex items-center gap-2 hover:opacity-80 transition-opacity"
               >
                 <span className="font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>

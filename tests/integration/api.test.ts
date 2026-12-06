@@ -97,6 +97,22 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(etfsBody.consensusHoldings.length).toBeGreaterThan(0);
     expect(etfsBody.rebalancingDiffs.length).toBeGreaterThan(0);
 
+    const etfDetailRes = await app.request('/api/etfs/IWVL');
+    expect(etfDetailRes.status).toBe(200);
+    const etfDetail = (await etfDetailRes.json()) as {
+      etf: { ticker: string };
+      holdings: unknown[];
+      sectorBreakdown: unknown[];
+      countryBreakdown: unknown[];
+    };
+    expect(etfDetail.etf.ticker).toBe('IWVL');
+    expect(etfDetail.holdings.length).toBeGreaterThan(20);
+    expect(etfDetail.sectorBreakdown.length).toBeGreaterThan(0);
+    expect(etfDetail.countryBreakdown.length).toBeGreaterThan(0);
+
+    const missingEtf = await app.request('/api/etfs/UNKNOWN');
+    expect(missingEtf.status).toBe(404);
+
     const wireRes = await app.request('/api/wire?regime=JP_EDINET');
     expect(wireRes.status).toBe(200);
     const wireBody = (await wireRes.json()) as { filings: Array<{ regime: string }> };

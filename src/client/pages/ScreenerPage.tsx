@@ -38,6 +38,13 @@ export function ScreenerPage() {
     const initial = searchParams.get('etfs');
     return initial ? initial.split(',').filter(Boolean) : [];
   });
+
+  const urlEtfsParam = searchParams.get('etfs');
+  useEffect(() => {
+    if (urlEtfsParam !== null) {
+      setSelectedEtfs(urlEtfsParam.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
+    }
+  }, [urlEtfsParam]);
   const [selectedStyles, setSelectedStyles] = useState<ValueStyleTag[]>([]);
   const [minFScore, setMinFScore] = useState<number>(0);
   const [maxFwdPe, setMaxFwdPe] = useState<string>('');
