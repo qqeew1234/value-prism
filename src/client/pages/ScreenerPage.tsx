@@ -12,19 +12,19 @@ import { ALLOWED_COUNTRY_CODES } from '@/shared/allowlist';
 const COUNTRIES = [...ALLOWED_COUNTRY_CODES];
 const PAGE_SIZE = 25;
 const ANCHOR_ETFS = ['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV'];
-const VALUE_STYLES: Array<{ id: ValueStyleTag; label: string }> = [
-  { id: 'sector_relative_value', label: 'Sector-Relative' },
-  { id: 'deep_absolute_value', label: 'Deep Value' },
-  { id: 'small_cap_value', label: 'Small-Cap' },
-  { id: 'cap_weighted_value', label: 'Cap-Weighted' },
-  { id: 'consensus_global_value', label: 'Consensus (3+ ETFs)' },
+const VALUE_STYLES: Array<{ id: ValueStyleTag; labelKey: string }> = [
+  { id: 'sector_relative_value', labelKey: 'style.sectorRelative' },
+  { id: 'deep_absolute_value', labelKey: 'style.deepValue' },
+  { id: 'small_cap_value', labelKey: 'style.smallCap' },
+  { id: 'cap_weighted_value', labelKey: 'style.capWeighted' },
+  { id: 'consensus_global_value', labelKey: 'style.consensus' },
 ];
 
-function thesisBadgeStyle(status: ThesisStatus) {
-  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: 'Strengthening' };
-  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: 'Intact' };
-  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: 'Watch Caution' };
-  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: 'Value Trap Risk' };
+function thesisBadgeStyle(status: ThesisStatus, t: (key: string) => string) {
+  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: t('thesis.strengthening') };
+  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: t('thesis.intact') };
+  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: t('thesis.watch_caution') };
+  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: t('thesis.value_trap_risk') };
 }
 
 export function ScreenerPage() {
@@ -175,7 +175,7 @@ export function ScreenerPage() {
                   color: currency === ccy ? 'var(--accent-blue)' : 'var(--ink-muted)',
                 }}
               >
-                {ccy === 'NATIVE' ? 'Native Currency' : 'USD (ECB FX)'}
+                {ccy === 'NATIVE' ? t('screener.nativeCurrency') : 'USD (ECB FX)'}
               </button>
             ))}
           </div>
@@ -191,7 +191,7 @@ export function ScreenerPage() {
             }}
           >
             <Star className="w-3.5 h-3.5" fill={watchlistOnly ? 'currentColor' : 'none'} aria-hidden="true" />
-            Watchlist ({watchlistFigis.size})
+            {t('screener.watchlist')} ({watchlistFigis.size})
           </button>
 
           <button
@@ -224,13 +224,13 @@ export function ScreenerPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Search Equity / Sector
+              {t('screener.searchLabel')}
             </label>
             <input
               type="text"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="e.g., Shell, Toyota, Energy…"
+              placeholder={t('screener.searchPlaceholder')}
               className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
             />
@@ -238,7 +238,7 @@ export function ScreenerPage() {
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Piotroski F-Score Guard
+              {t('screener.fScoreGuard')}
             </label>
             <div className="flex gap-1.5">
               {[0, 6, 7, 8].map((score) => (
@@ -253,7 +253,7 @@ export function ScreenerPage() {
                     color: minFScore === score ? 'var(--accent-blue)' : 'var(--ink-secondary)',
                   }}
                 >
-                  {score === 0 ? 'All' : `≥ ${score}`}
+                  {score === 0 ? t('common.all') : `≥ ${score}`}
                 </button>
               ))}
             </div>
@@ -261,14 +261,14 @@ export function ScreenerPage() {
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Max Forward P/E
+              {t('screener.maxFwdPe')}
             </label>
             <input
               type="number"
               step="0.5"
               value={maxFwdPe}
               onChange={(e) => setMaxFwdPe(e.target.value)}
-              placeholder="e.g., 12.0"
+              placeholder={t('screener.pePlaceholder')}
               className="w-full px-3 py-2 rounded-lg border text-sm font-mono-num outline-none"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
             />
@@ -276,7 +276,7 @@ export function ScreenerPage() {
 
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              AI Value-Trap Diagnosis
+              {t('screener.thesisLabel')}
             </label>
             <select
               value={thesisStatus}
@@ -284,11 +284,11 @@ export function ScreenerPage() {
               className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
             >
-              <option value="">All Thesis States</option>
-              <option value="strengthening">Strengthening</option>
-              <option value="intact">Intact</option>
-              <option value="watch_caution">Watch Caution</option>
-              <option value="value_trap_risk">Value Trap Risk</option>
+              <option value="">{t('screener.allThesisStates')}</option>
+              <option value="strengthening">{t('thesis.strengthening')}</option>
+              <option value="intact">{t('thesis.intact')}</option>
+              <option value="watch_caution">{t('thesis.watch_caution')}</option>
+              <option value="value_trap_risk">{t('thesis.value_trap_risk')}</option>
             </select>
           </div>
         </div>
@@ -296,7 +296,7 @@ export function ScreenerPage() {
         <div className="flex flex-wrap gap-6 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Developed Markets
+              {t('screener.developedMarkets')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {COUNTRIES.map((c) => (
@@ -319,7 +319,7 @@ export function ScreenerPage() {
 
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Anchor ETF Membership
+              {t('screener.anchorEtfMembership')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {ANCHOR_ETFS.map((e) => (
@@ -342,7 +342,7 @@ export function ScreenerPage() {
 
           <div>
             <div className="text-[11px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
-              Value Prism Style
+              {t('screener.valueStyle')}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {VALUE_STYLES.map((st) => (
@@ -357,7 +357,7 @@ export function ScreenerPage() {
                     color: selectedStyles.includes(st.id) ? 'var(--accent-ai)' : 'var(--ink-secondary)',
                   }}
                 >
-                  {st.label}
+                  {t(st.labelKey)}
                 </button>
               ))}
             </div>
@@ -372,8 +372,8 @@ export function ScreenerPage() {
       >
         <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 text-xs" style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
           <span>
-            Showing <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{rows.length}</strong> of{' '}
-            <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{totalCount}</strong> developed-market value equities (23 MSCI World markets)
+            {t('screener.showing')} <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{rows.length}</strong> {t('screener.ofCount')}{' '}
+            <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{totalCount}</strong> {t('screener.developedEquitiesNote')}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -383,10 +383,10 @@ export function ScreenerPage() {
               className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
               style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
             >
-              Prev
+              {t('screener.prev')}
             </button>
             <span className="font-mono-num">
-              Page {page + 1} / {Math.max(1, Math.ceil(totalCount / PAGE_SIZE))}
+              {t('screener.page')} {page + 1} / {Math.max(1, Math.ceil(totalCount / PAGE_SIZE))}
             </span>
             <button
               type="button"
@@ -395,7 +395,7 @@ export function ScreenerPage() {
               className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
               style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
             >
-              Next
+              {t('screener.next')}
             </button>
           </div>
         </div>
@@ -407,8 +407,8 @@ export function ScreenerPage() {
                 className="border-b text-xs uppercase tracking-wider"
                 style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
               >
-                <th className="py-3 px-4 font-semibold">Security / Venue</th>
-                <th className="py-3 px-3 font-semibold text-right">Price ({currency})</th>
+                <th className="py-3 px-4 font-semibold">{t('screener.securityVenue')}</th>
+                <th className="py-3 px-3 font-semibold text-right">{t('screener.price')} ({currency})</th>
                 <th className="py-3 px-3 font-semibold text-right">
                   <button type="button" onClick={() => handleSort('dayChangePct')} className="inline-flex items-center gap-1 cursor-pointer">
                     1D % <ArrowUpDown className="w-3 h-3" />
@@ -439,13 +439,13 @@ export function ScreenerPage() {
                     F-Score <ArrowUpDown className="w-3 h-3" />
                   </button>
                 </th>
-                <th className="py-3 px-3 font-semibold">Prism ETF Overlap</th>
-                <th className="py-3 px-4 font-semibold">AI Thesis</th>
+                <th className="py-3 px-3 font-semibold">{t('screener.etfOverlap')}</th>
+                <th className="py-3 px-4 font-semibold">{t('thesis.aiThesis')}</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {rows.map((row) => {
-                const badge = thesisBadgeStyle(row.thesisStatus);
+                const badge = thesisBadgeStyle(row.thesisStatus, t);
                 const pos = row.dayChangePct >= 0;
                 return (
                   <tr
@@ -460,7 +460,7 @@ export function ScreenerPage() {
                           onClick={() => void toggleWatchlist(row.shareClassFigi)}
                           className="mt-0.5 p-1 rounded cursor-pointer"
                           style={{ color: watchlistFigis.has(row.shareClassFigi) ? 'var(--warning)' : 'var(--ink-muted)' }}
-                          aria-label={`Toggle ${row.name} in Watchlist`}
+                          aria-label={`${t('screener.watchlist')}: ${row.name}`}
                         >
                           <Star className="w-4 h-4" fill={watchlistFigis.has(row.shareClassFigi) ? 'currentColor' : 'none'} />
                         </button>

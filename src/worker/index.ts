@@ -6,7 +6,8 @@ import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/s
 import { buildSecurityHeaders } from '@/shared/securityHeaders';
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
-import { createCacheStore } from './lib/cache';
+import { createCacheStore, InMemoryCacheStore, type CacheStore } from './lib/cache';
+import { logStructured } from './lib/logger';
 import {
   extractSessionCookie,
   getDailyCopilotLimit,
@@ -189,6 +190,34 @@ const CopilotBodySchema = z.object({
   enableGrounding: z.boolean().default(false),
 });
 
+/** Applies the shared security-header policy to a response's header set. */
+function applySecurityHeaders(c: Context<{ Bindings: Env }>, target?: Headers): void {
+  const headers = buildSecurityHeaders({ production: isProductionEnvironment(c.env) });
+  const destination = target ?? c.res.headers;
+  for (const [name, value] of Object.entries(headers)) {
+    destination.set(name, value);
+  }
+}
+
+const HTTP_CACHE_TTL_SECONDS = 60;
+
+/**
+ * Public, user-independent read paths eligible for the short-lived HTTP response cache.
+ * Deliberately excludes: /api/health (live audit), /api/screener (watchlist-personalized +
+ * FX-converted rows), /api/auth/* and /api/watchlist (per-user), /api/copilot (SSE, POST),
+ * /api/stocks/:figi/bars (market-data fan-out), and all non-GET mutations/forensic audits.
+ */
+function isCacheableReadPath(path: string): boolean {
+  if (path === '/api/pulse' || path === '/api/etfs' || path === '/api/wire' || path === '/api/search') {
+    return true;
+  }
+  if (path.startsWith('/api/etfs/')) return true;
+  if (path.startsWith('/api/stocks/')) {
+    return !path.endsWith('/bars') && !path.endsWith('/forensic-audit');
+  }
+  return false;
+}
+
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
 
@@ -197,10 +226,66 @@ export function createApp() {
   // policy from public/_headers — both derive from src/shared/securityHeaders.ts.
   app.use('/api/*', async (c, next) => {
     await next();
-    const headers = buildSecurityHeaders({ production: isProductionEnvironment(c.env) });
-    for (const [name, value] of Object.entries(headers)) {
-      c.res.headers.set(name, value);
+    applySecurityHeaders(c);
+  });
+
+  // Short-lived (60s) cache for public read endpoints, backed by KV when bound and by an
+  // isolate-local in-memory store otherwise. Only successful JSON GET responses are stored;
+  // errors and personalized/mutating routes never enter the cache.
+  const fallbackHttpCache = new InMemoryCacheStore();
+  const resolveHttpCache = (env?: Env): CacheStore =>
+    env?.VALUE_PRISM_KV ? createCacheStore(env.VALUE_PRISM_KV) : fallbackHttpCache;
+
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' || !isCacheableReadPath(c.req.path) || c.req.header('authorization')) {
+      await next();
+      return;
     }
+    const cache = resolveHttpCache(c.env);
+    const url = new URL(c.req.url);
+    const cacheKey = `http-cache:${url.pathname}${url.search}`;
+
+    const cached = await cache.get(cacheKey);
+    if (cached !== null) {
+      return c.body(cached, 200, { 'Content-Type': 'application/json', 'X-Cache': 'HIT' });
+    }
+
+    await next();
+    if (c.res.status === 200 && (c.res.headers.get('content-type') ?? '').includes('application/json')) {
+      try {
+        const body = await c.res.clone().text();
+        await cache.put(cacheKey, body, HTTP_CACHE_TTL_SECONDS);
+        c.res.headers.set('X-Cache', 'MISS');
+      } catch {
+        // Cache writes are best-effort; a failed put must never fail the response.
+      }
+    }
+  });
+
+  // JSON 404 for unknown API routes (the worker only ever sees /api/*; SPA fallback is handled
+  // by Workers Static Assets). Keeps error responses machine-readable for clients and monitors.
+  app.notFound((c) => {
+    const res = c.json({ error: 'Route not found', code: 'NOT_FOUND', path: c.req.path }, 404);
+    applySecurityHeaders(c, res.headers);
+    return res;
+  });
+
+  // Last-resort error boundary: never leak exception messages (they may embed provider errors,
+  // secrets, or SQL) to clients; log a redacted structured event instead.
+  app.onError((error, c) => {
+    if (error instanceof ProductionSecretError) {
+      const res = c.json({ error: error.message, code: 'SESSION_SECRET_REQUIRED' }, 503);
+      applySecurityHeaders(c, res.headers);
+      return res;
+    }
+    logStructured('error', 'api_unhandled_error', {
+      method: c.req.method,
+      path: c.req.path,
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+    const res = c.json({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500);
+    applySecurityHeaders(c, res.headers);
+    return res;
   });
 
   app.get('/api/health', async (c) => {
@@ -238,7 +323,7 @@ export function createApp() {
       repo.getScreenerRows({ currency: 'USD', sortBy: 'marketCapUsdBillions', sortDir: 'desc' }),
       repo.getGlobalBriefing(),
       repo.getNewsClusters(),
-      repo.getFilings(),
+      repo.getFilings(undefined, 6),
       fetchEcbFxRates(cache),
     ]);
 
@@ -248,7 +333,7 @@ export function createApp() {
       briefing,
       treemapSecurities: rows,
       catalystWire: news,
-      recentFilings: filings.slice(0, 6),
+      recentFilings: filings,
       fx,
       compliance: {
         disclaimer: PUBLISHER_EXCLUSION_DISCLAIMER,
@@ -323,19 +408,22 @@ export function createApp() {
   app.get('/api/etfs/:ticker', async (c) => {
     const ticker = c.req.param('ticker').trim().toUpperCase();
     const repo = new ValuePrismRepository(c.env?.DB);
-    const [etfs, securities, holdings, listings, diffs, reports] = await Promise.all([
-      repo.getAnchorEtfs(),
-      repo.getAllSecurities(),
-      repo.getAllHoldings(),
-      repo.getAllListings(),
-      repo.getRebalancingDiffs(),
-      repo.getValueTrapReports(),
-    ]);
-
-    const etf = etfs.find((e) => e.ticker.toUpperCase() === ticker);
+    const etf = await repo.getAnchorEtfByTicker(ticker);
     if (!etf) {
       return c.json({ error: `Anchor ETF not found: ${ticker}` }, 404);
     }
+
+    const [peerEtfs, holdings, diffs] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getHoldingsForEtf(ticker),
+      repo.getRebalancingDiffs(ticker),
+    ]);
+    const securityIds = [...new Set(holdings.map((h) => h.securityId))];
+    const [securities, listings, reports] = await Promise.all([
+      repo.getSecuritiesByIds(securityIds),
+      repo.getListingsForSecurities(securityIds),
+      repo.getValueTrapReportsForSecurities(securityIds),
+    ]);
 
     const secMap = new Map(securities.map((s) => [s.id, s]));
     const primaryBySec = new Map<string, (typeof listings)[number]>();
@@ -345,9 +433,8 @@ export function createApp() {
       }
     }
 
-    const etfHoldingsRaw = holdings
-      .filter((h) => h.etfTicker.toUpperCase() === ticker)
-      .sort((a, b) => b.weightPct - a.weightPct);
+    // Repository returns this ETF's holdings pre-sorted by weight (descending).
+    const etfHoldingsRaw = holdings;
 
     const sectorTotals = new Map<string, number>();
     const countryTotals = new Map<string, { region: string; count: number; weight: number }>();
@@ -394,7 +481,7 @@ export function createApp() {
       }))
       .sort((a, b) => b.weightPct - a.weightPct);
 
-    const etfDiffs = diffs.filter((d) => d.etfTicker.toUpperCase() === ticker);
+    const etfDiffs = diffs;
 
     return c.json({
       etf: { ...etf, indexedHoldingsCount: enrichedHoldings.length },
@@ -402,7 +489,7 @@ export function createApp() {
       countryBreakdown,
       holdings: enrichedHoldings,
       rebalancingDiffs: etfDiffs,
-      peerEtfs: etfs,
+      peerEtfs,
       universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
     });
   });
@@ -572,41 +659,42 @@ export function createApp() {
     const figi = c.req.param('figi');
     const repo = new ValuePrismRepository(c.env?.DB);
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
-    const [securities, listings, holdings, reports, news, filings, fx] = await Promise.all([
-      repo.getAllSecurities(),
-      repo.getAllListings(),
-      repo.getAllHoldings(),
-      repo.getValueTrapReports(),
-      repo.getNewsClusters(),
-      repo.getFilings(),
-      fetchEcbFxRates(cache),
-    ]);
-
-    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    const security = await repo.getSecurityByIdentifier(figi);
     if (!security) {
       return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
     }
 
-    const secListings = listings.filter((l) => l.securityId === security.id);
-    const secHoldings = holdings
-      .filter((h) => h.securityId === security.id)
-      .sort((a, b) => b.weightPct - a.weightPct);
-    const valueTrapReport = reports.get(security.id) ?? null;
-    const secNews = news.filter((n) => n.primarySecurityId === security.id);
-    const secFilings = filings.filter((f) => f.securityId === security.id);
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, securities] = await Promise.all([
+      repo.getListingsForSecurity(security.id),
+      repo.getHoldingsForSecurity(security.id),
+      repo.getValueTrapReport(security.id),
+      repo.getNewsClusters(security.id),
+      repo.getFilings(security.id),
+      fetchEcbFxRates(cache),
+      repo.getSecuritiesBySector(security.gicsSector),
+    ]);
+    const peerIds = securities.map((p) => p.id);
+    const [listings, reports] = await Promise.all([
+      repo.getListingsForSecurities(peerIds),
+      repo.getValueTrapReportsForSecurities(peerIds),
+    ]);
 
-    const sectorPeers = securities
-      .filter((s) => s.gicsSector === security.gicsSector)
-      .sort((a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions)
-      .map((p) => {
-        const primary = listings.find((l) => l.securityId === p.id && l.isPrimary) ?? listings.find((l) => l.securityId === p.id);
-        return {
-          ...p,
-          primaryTicker: primary?.localTicker ?? '',
-          primaryMic: primary?.mic ?? '',
-          thesisStatus: reports.get(p.id)?.thesisStatus ?? 'intact',
-        };
-      });
+    const primaryBySec = new Map<string, (typeof listings)[number]>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryBySec.has(l.securityId)) {
+        primaryBySec.set(l.securityId, l);
+      }
+    }
+
+    const sectorPeers = securities.map((p) => {
+      const primary = primaryBySec.get(p.id);
+      return {
+        ...p,
+        primaryTicker: primary?.localTicker ?? '',
+        primaryMic: primary?.mic ?? '',
+        thesisStatus: reports.get(p.id)?.thesisStatus ?? 'intact',
+      };
+    });
 
     const median = (nums: number[]) => {
       const valid = nums.filter((n) => n > 0).sort((a, b) => a - b);
@@ -658,15 +746,15 @@ export function createApp() {
   app.post('/api/stocks/:figi/forensic-audit', async (c) => {
     const figi = c.req.param('figi');
     const repo = new ValuePrismRepository(c.env?.DB);
-    const [securities, filings] = await Promise.all([repo.getAllSecurities(), repo.getFilings()]);
-    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    const security = await repo.getSecurityByIdentifier(figi);
     if (!security) {
       return c.json({ error: `Security not found: ${figi}` }, 404);
     }
+    const filings = await repo.getFilings(security.id);
 
     const geminiEnabled = isGeminiEnabled(c.env);
     const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
-    const urls = filings.filter((f) => f.securityId === security.id).map((f) => f.sourceUrl);
+    const urls = filings.map((f) => f.sourceUrl);
     const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(security.name)}`];
 
     const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
@@ -752,18 +840,18 @@ export function createApp() {
     const repo = new ValuePrismRepository(c.env?.DB);
     let context = {};
     if (parsed.data.figi) {
-      const [securities, listings, holdings, reports, news, filings] = await Promise.all([
-        repo.getAllSecurities(),
-        repo.getAllListings(),
-        repo.getAllHoldings(),
-        repo.getValueTrapReports(),
-        repo.getNewsClusters(),
-        repo.getFilings(),
-      ]);
-      const security = securities.find((s) => s.shareClassFigi === parsed.data.figi || s.id === parsed.data.figi);
+      const security = await repo.getSecurityByIdentifier(parsed.data.figi);
       if (security) {
-        const peers = securities
-          .filter((s) => s.gicsSector === security.gicsSector && s.id !== security.id)
+        const [listings, holdings, filings, news, valueTrapReport, peerSecurities] = await Promise.all([
+          repo.getListingsForSecurity(security.id),
+          repo.getHoldingsForSecurity(security.id),
+          repo.getFilings(security.id),
+          repo.getNewsClusters(security.id),
+          repo.getValueTrapReport(security.id),
+          repo.getSecuritiesBySector(security.gicsSector),
+        ]);
+        const peers = peerSecurities
+          .filter((s) => s.id !== security.id)
           .slice(0, 6)
           .map((p) => ({
             name: p.name,
@@ -774,13 +862,11 @@ export function createApp() {
           }));
         context = {
           security,
-          listings: listings.filter((l) => l.securityId === security.id),
-          etfWeights: holdings
-            .filter((h) => h.securityId === security.id)
-            .map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct })),
-          filings: filings.filter((f) => f.securityId === security.id),
-          news: news.filter((n) => n.primarySecurityId === security.id),
-          valueTrapReport: reports.get(security.id) ?? null,
+          listings,
+          etfWeights: holdings.map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct })),
+          filings,
+          news,
+          valueTrapReport,
           peers,
         };
       }

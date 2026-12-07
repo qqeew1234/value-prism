@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ScreenerRow } from '@/worker/db/repository';
+import { useI18n } from '@/client/lib/i18n';
 import { formatPct } from '@/shared/currency';
 
 type GroupMode = 'region' | 'gicsSector';
@@ -29,6 +30,7 @@ function getTileColors(row: ScreenerRow, metric: ColorMetric): { bg: string; bor
 }
 
 export function ValueTreemap({ securities }: ValueTreemapProps) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [groupBy, setGroupBy] = useState<GroupMode>('region');
   const [metric, setMetric] = useState<ColorMetric>('dayChangePct');
@@ -59,10 +61,10 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-            Global Developed Value Universe Map
+            {t('pulse.treemap')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-            Tile width weighted by USD Market Cap · Click any security to open Value-Trap Workbench
+            {t('pulse.treemapSubtitle')}
           </p>
         </div>
 
@@ -77,7 +79,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                 color: groupBy === 'region' ? 'var(--accent-blue)' : 'var(--ink-muted)',
               }}
             >
-              By Region
+              {t('pulse.treemapByRegion')}
             </button>
             <button
               type="button"
@@ -88,7 +90,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                 color: groupBy === 'gicsSector' ? 'var(--accent-blue)' : 'var(--ink-muted)',
               }}
             >
-              By Sector
+              {t('pulse.treemapBySector')}
             </button>
           </div>
 
@@ -127,7 +129,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                   {groupName}
                 </span>
                 <span className="text-xs font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-                  {items.length} stocks · ${totalCap.toFixed(0)}B
+                  {items.length} {t('pulse.stocksUnit')} · ${totalCap.toFixed(0)}B
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">

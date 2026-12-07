@@ -1,9 +1,10 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './lib/theme';
 import { I18nProvider } from './lib/i18n';
 import { AuthProvider } from './lib/auth';
 import { AppShell } from './components/layout/AppShell';
+import { LocalizedRouteErrorBoundary } from './components/ErrorBoundary';
 
 const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default: m.PulsePage })));
 const ScreenerPage = lazy(() => import('./pages/ScreenerPage').then((m) => ({ default: m.ScreenerPage })));
@@ -23,23 +24,32 @@ function RouteFallback() {
   );
 }
 
+function RoutedViews() {
+  const location = useLocation();
+  return (
+    <LocalizedRouteErrorBoundary resetKey={location.pathname}>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route path="/" element={<PulsePage />} />
+          <Route path="/screener" element={<ScreenerPage />} />
+          <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
+          <Route path="/etfs" element={<EtfsPage />} />
+          <Route path="/etfs/:ticker" element={<EtfDetailPage />} />
+          <Route path="/wire" element={<WirePage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </LocalizedRouteErrorBoundary>
+  );
+}
+
 export default function App() {
   return (
     <ThemeProvider>
       <I18nProvider>
         <AuthProvider>
           <AppShell>
-            <Suspense fallback={<RouteFallback />}>
-              <Routes>
-                <Route path="/" element={<PulsePage />} />
-                <Route path="/screener" element={<ScreenerPage />} />
-                <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
-                <Route path="/etfs" element={<EtfsPage />} />
-                <Route path="/etfs/:ticker" element={<EtfDetailPage />} />
-                <Route path="/wire" element={<WirePage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </Suspense>
+            <RoutedViews />
           </AppShell>
         </AuthProvider>
       </I18nProvider>

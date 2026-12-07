@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createApp } from '@/worker/index';
+import { createApp, type Env } from '@/worker/index';
 import { signSessionToken } from '@/worker/lib/auth';
 
 describe('Value Prism Hono Edge API Integration', () => {
@@ -364,5 +364,60 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(res.status).toBe(503);
     const body = (await res.json()) as { code: string };
     expect(body.code).toBe('SYNC_TOKEN_REQUIRED');
+  });
+
+  it('returns a JSON 404 with security headers for unknown API routes', async () => {
+    const res = await app.request('/api/does-not-exist');
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { code: string; path: string };
+    expect(body.code).toBe('NOT_FOUND');
+    expect(body.path).toBe('/api/does-not-exist');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'self'");
+  });
+
+  it('maps unhandled handler errors to a sanitized JSON 500 without leaking internals', async () => {
+    const explodingDb = {
+      prepare: () => {
+        throw new Error('boom-secret-marker');
+      },
+    } as unknown as NonNullable<Env['DB']>;
+    const res = await app.request('/api/health', undefined, { DB: explodingDb } as Env);
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(text).not.toContain('boom-secret-marker');
+    const body = JSON.parse(text) as { error: string; code: string };
+    expect(body.error).toBe('Internal server error');
+    expect(body.code).toBe('INTERNAL_ERROR');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+  });
+
+  it('caches successful public GET responses for 60s and never caches errors or /api/health', async () => {
+    const cacheApp = createApp();
+
+    const first = await cacheApp.request('/api/pulse');
+    expect(first.status).toBe(200);
+    expect(first.headers.get('x-cache')).toBe('MISS');
+    const firstBody = await first.text();
+
+    const second = await cacheApp.request('/api/pulse');
+    expect(second.status).toBe(200);
+    expect(second.headers.get('x-cache')).toBe('HIT');
+    expect(await second.text()).toBe(firstBody);
+    // Security headers still apply on cache hits (middleware order: security wraps cache).
+    expect(second.headers.get('x-content-type-options')).toBe('nosniff');
+
+    // Live-audit endpoint stays uncached.
+    const health = await cacheApp.request('/api/health');
+    expect(health.status).toBe(200);
+    expect(health.headers.get('x-cache')).toBeNull();
+
+    // Error responses are never stored (repeat request remains a fresh 404).
+    const missing1 = await cacheApp.request('/api/etfs/UNKNOWN');
+    expect(missing1.status).toBe(404);
+    const missing2 = await cacheApp.request('/api/etfs/UNKNOWN');
+    expect(missing2.status).toBe(404);
+    expect(missing2.headers.get('x-cache')).not.toBe('HIT');
   });
 });

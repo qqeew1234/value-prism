@@ -87,11 +87,8 @@ export class ValuePrismRepository {
     }
   }
 
-  async getAnchorEtfs(): Promise<AnchorEtf[]> {
-    if (!this.db) return SEED_ANCHOR_ETFS;
-    await this.init();
-    const { results } = await this.db.prepare('SELECT * FROM anchor_etfs ORDER BY aum_billions_usd DESC').all<Record<string, unknown>>();
-    return results.map((r) => ({
+  private mapAnchorEtfRow(r: Record<string, unknown>): AnchorEtf {
+    return {
       id: String(r.id),
       ticker: String(r.ticker),
       name: String(r.name),
@@ -108,14 +105,11 @@ export class ValuePrismRepository {
       priceUsd: Number(r.price_usd),
       dayChangePct: Number(r.day_change_pct),
       lastSyncedAt: String(r.last_synced_at),
-    }));
+    };
   }
 
-  async getAllSecurities(): Promise<Security[]> {
-    if (!this.db) return SEED_SECURITIES;
-    await this.init();
-    const { results } = await this.db.prepare('SELECT * FROM securities ORDER BY market_cap_usd_billions DESC').all<Record<string, unknown>>();
-    return results.map((r) => ({
+  private mapSecurityRow(r: Record<string, unknown>): Security {
+    return {
       id: String(r.id),
       shareClassFigi: String(r.share_class_figi),
       isin: String(r.isin),
@@ -138,14 +132,11 @@ export class ValuePrismRepository {
       marketCapUsdBillions: Number(r.market_cap_usd_billions),
       dayChangePct: Number(r.day_change_pct),
       updatedAt: String(r.updated_at),
-    }));
+    };
   }
 
-  async getAllListings(): Promise<ExchangeListing[]> {
-    if (!this.db) return SEED_LISTINGS;
-    await this.init();
-    const { results } = await this.db.prepare('SELECT * FROM exchange_listings').all<Record<string, unknown>>();
-    return results.map((r) => ({
+  private mapListingRow(r: Record<string, unknown>): ExchangeListing {
+    return {
       id: String(r.id),
       securityId: String(r.security_id),
       mic: String(r.mic),
@@ -157,14 +148,11 @@ export class ValuePrismRepository {
       delayType: String(r.delay_type) as ExchangeListing['delayType'],
       lastPrice: Number(r.last_price),
       dayChangePct: Number(r.day_change_pct),
-    }));
+    };
   }
 
-  async getAllHoldings(): Promise<EtfHoldingSnapshot[]> {
-    if (!this.db) return SEED_HOLDINGS;
-    await this.init();
-    const { results } = await this.db.prepare('SELECT * FROM etf_holding_snapshots').all<Record<string, unknown>>();
-    return results.map((r) => ({
+  private mapHoldingRow(r: Record<string, unknown>): EtfHoldingSnapshot {
+    return {
       id: String(r.id),
       etfTicker: String(r.etf_ticker),
       securityId: String(r.security_id),
@@ -172,14 +160,11 @@ export class ValuePrismRepository {
       weightPct: Number(r.weight_pct),
       marketValueUsdMillions: Number(r.market_value_usd_millions),
       sharesHeld: Number(r.shares_held),
-    }));
+    };
   }
 
-  async getRebalancingDiffs(): Promise<RebalancingDiff[]> {
-    if (!this.db) return SEED_REBALANCING_DIFFS;
-    await this.init();
-    const { results } = await this.db.prepare('SELECT * FROM rebalancing_diffs ORDER BY detected_date DESC').all<Record<string, unknown>>();
-    return results.map((r) => ({
+  private mapDiffRow(r: Record<string, unknown>): RebalancingDiff {
+    return {
       id: String(r.id),
       etfTicker: String(r.etf_ticker),
       securityId: String(r.security_id),
@@ -192,7 +177,162 @@ export class ValuePrismRepository {
       newWeightPct: Number(r.new_weight_pct),
       weightDeltaPct: Number(r.weight_delta_pct),
       eventCycle: String(r.event_cycle),
-    }));
+    };
+  }
+
+  async getAnchorEtfs(): Promise<AnchorEtf[]> {
+    if (!this.db) return SEED_ANCHOR_ETFS;
+    await this.init();
+    const { results } = await this.db.prepare('SELECT * FROM anchor_etfs ORDER BY aum_billions_usd DESC').all<Record<string, unknown>>();
+    return results.map((r) => this.mapAnchorEtfRow(r));
+  }
+
+  async getAnchorEtfByTicker(ticker: string): Promise<AnchorEtf | null> {
+    const normalized = ticker.trim().toUpperCase();
+    if (!this.db) return SEED_ANCHOR_ETFS.find((e) => e.ticker.toUpperCase() === normalized) ?? null;
+    await this.init();
+    const row = await this.db.prepare('SELECT * FROM anchor_etfs WHERE ticker = ? LIMIT 1').bind(normalized).first<Record<string, unknown>>();
+    return row ? this.mapAnchorEtfRow(row) : null;
+  }
+
+  async getAllSecurities(): Promise<Security[]> {
+    if (!this.db) return SEED_SECURITIES;
+    await this.init();
+    const { results } = await this.db.prepare('SELECT * FROM securities ORDER BY market_cap_usd_billions DESC').all<Record<string, unknown>>();
+    return results.map((r) => this.mapSecurityRow(r));
+  }
+
+  /** Single-security lookup by internal id or ShareClass FIGI (indexed unique columns). */
+  async getSecurityByIdentifier(identifier: string): Promise<Security | null> {
+    if (!this.db) return SEED_SECURITIES.find((s) => s.shareClassFigi === identifier || s.id === identifier) ?? null;
+    await this.init();
+    const row = await this.db
+      .prepare('SELECT * FROM securities WHERE share_class_figi = ? OR id = ? LIMIT 1')
+      .bind(identifier, identifier)
+      .first<Record<string, unknown>>();
+    return row ? this.mapSecurityRow(row) : null;
+  }
+
+  /** Batch lookup by internal security IDs, chunked to stay under SQLite bound-parameter limits. */
+  async getSecuritiesByIds(securityIds: string[]): Promise<Security[]> {
+    if (securityIds.length === 0) return [];
+    if (!this.db) {
+      const wanted = new Set(securityIds);
+      return SEED_SECURITIES.filter((s) => wanted.has(s.id));
+    }
+    await this.init();
+    const found: Security[] = [];
+    for (let i = 0; i < securityIds.length; i += 500) {
+      const chunk = securityIds.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT * FROM securities WHERE id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      found.push(...results.map((r) => this.mapSecurityRow(r)));
+    }
+    return found;
+  }
+
+  /** Sector peer candidates ordered by market cap (uses idx_securities_sector). */
+  async getSecuritiesBySector(gicsSector: string): Promise<Security[]> {
+    if (!this.db) {
+      return SEED_SECURITIES.filter((s) => s.gicsSector === gicsSector).sort(
+        (a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions,
+      );
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM securities WHERE gics_sector = ? ORDER BY market_cap_usd_billions DESC')
+      .bind(gicsSector)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapSecurityRow(r));
+  }
+
+  async getAllListings(): Promise<ExchangeListing[]> {
+    if (!this.db) return SEED_LISTINGS;
+    await this.init();
+    const { results } = await this.db.prepare('SELECT * FROM exchange_listings').all<Record<string, unknown>>();
+    return results.map((r) => this.mapListingRow(r));
+  }
+
+  async getListingsForSecurity(securityId: string): Promise<ExchangeListing[]> {
+    if (!this.db) return SEED_LISTINGS.filter((l) => l.securityId === securityId);
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM exchange_listings WHERE security_id = ?')
+      .bind(securityId)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapListingRow(r));
+  }
+
+  /** Batch listing lookup by security IDs, chunked for SQLite parameter limits. */
+  async getListingsForSecurities(securityIds: string[]): Promise<ExchangeListing[]> {
+    if (securityIds.length === 0) return [];
+    if (!this.db) {
+      const wanted = new Set(securityIds);
+      return SEED_LISTINGS.filter((l) => wanted.has(l.securityId));
+    }
+    await this.init();
+    const found: ExchangeListing[] = [];
+    for (let i = 0; i < securityIds.length; i += 500) {
+      const chunk = securityIds.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT * FROM exchange_listings WHERE security_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      found.push(...results.map((r) => this.mapListingRow(r)));
+    }
+    return found;
+  }
+
+  async getAllHoldings(): Promise<EtfHoldingSnapshot[]> {
+    if (!this.db) return SEED_HOLDINGS;
+    await this.init();
+    const { results } = await this.db.prepare('SELECT * FROM etf_holding_snapshots').all<Record<string, unknown>>();
+    return results.map((r) => this.mapHoldingRow(r));
+  }
+
+  async getHoldingsForSecurity(securityId: string): Promise<EtfHoldingSnapshot[]> {
+    if (!this.db) {
+      return SEED_HOLDINGS.filter((h) => h.securityId === securityId).sort((a, b) => b.weightPct - a.weightPct);
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM etf_holding_snapshots WHERE security_id = ? ORDER BY weight_pct DESC')
+      .bind(securityId)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapHoldingRow(r));
+  }
+
+  async getHoldingsForEtf(etfTicker: string): Promise<EtfHoldingSnapshot[]> {
+    const normalized = etfTicker.trim().toUpperCase();
+    if (!this.db) {
+      return SEED_HOLDINGS.filter((h) => h.etfTicker.toUpperCase() === normalized).sort(
+        (a, b) => b.weightPct - a.weightPct,
+      );
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM etf_holding_snapshots WHERE etf_ticker = ? ORDER BY weight_pct DESC, security_id ASC')
+      .bind(normalized)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapHoldingRow(r));
+  }
+
+  async getRebalancingDiffs(etfTicker?: string): Promise<RebalancingDiff[]> {
+    const normalized = etfTicker?.trim().toUpperCase();
+    if (!this.db) {
+      const diffs = normalized ? SEED_REBALANCING_DIFFS.filter((d) => d.etfTicker.toUpperCase() === normalized) : SEED_REBALANCING_DIFFS;
+      return [...diffs].sort((a, b) => b.detectedDate.localeCompare(a.detectedDate));
+    }
+    await this.init();
+    const stmt = normalized
+      ? this.db.prepare('SELECT * FROM rebalancing_diffs WHERE etf_ticker = ? ORDER BY detected_date DESC').bind(normalized)
+      : this.db.prepare('SELECT * FROM rebalancing_diffs ORDER BY detected_date DESC');
+    const { results } = await stmt.all<Record<string, unknown>>();
+    return results.map((r) => this.mapDiffRow(r));
   }
 
   async getNewsClusters(securityId?: string): Promise<NewsEventCluster[]> {
@@ -204,7 +344,20 @@ export class ValuePrismRepository {
       ? this.db.prepare('SELECT * FROM news_event_clusters WHERE primary_security_id = ? ORDER BY last_updated_at DESC').bind(securityId)
       : this.db.prepare('SELECT * FROM news_event_clusters ORDER BY last_updated_at DESC');
     const { results: clusterRows } = await stmt.all<Record<string, unknown>>();
-    const { results: sourceRows } = await this.db.prepare('SELECT * FROM news_source_articles').all<Record<string, unknown>>();
+
+    // Only fetch source articles belonging to the returned clusters (previously the whole
+    // news_source_articles table was scanned even for single-security lookups).
+    const clusterIds = clusterRows.map((r) => String(r.id));
+    const sourceRows: Record<string, unknown>[] = [];
+    for (let i = 0; i < clusterIds.length; i += 500) {
+      const chunk = clusterIds.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT * FROM news_source_articles WHERE cluster_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      sourceRows.push(...results);
+    }
 
     const sourcesByCluster = new Map<string, NewsSourceArticle[]>();
     for (const s of sourceRows) {
@@ -243,14 +396,23 @@ export class ValuePrismRepository {
     }));
   }
 
-  async getFilings(securityId?: string): Promise<RegulatoryFiling[]> {
+  async getFilings(securityId?: string, limit?: number): Promise<RegulatoryFiling[]> {
     if (!this.db) {
-      return securityId ? SEED_FILINGS.filter((f) => f.securityId === securityId) : SEED_FILINGS;
+      const filtered = securityId ? SEED_FILINGS.filter((f) => f.securityId === securityId) : SEED_FILINGS;
+      if (limit !== undefined) {
+        return [...filtered].sort((a, b) => b.filedAt.localeCompare(a.filedAt)).slice(0, limit);
+      }
+      return filtered;
     }
     await this.init();
-    const stmt = securityId
-      ? this.db.prepare('SELECT * FROM regulatory_filings WHERE security_id = ? ORDER BY filed_at DESC').bind(securityId)
-      : this.db.prepare('SELECT * FROM regulatory_filings ORDER BY filed_at DESC');
+    const baseSql = securityId
+      ? 'SELECT * FROM regulatory_filings WHERE security_id = ? ORDER BY filed_at DESC'
+      : 'SELECT * FROM regulatory_filings ORDER BY filed_at DESC';
+    const stmt = limit !== undefined
+      ? this.db.prepare(`${baseSql} LIMIT ?`).bind(...(securityId ? [securityId, limit] : [limit]))
+      : securityId
+        ? this.db.prepare(baseSql).bind(securityId)
+        : this.db.prepare(baseSql);
     const { results } = await stmt.all<Record<string, unknown>>();
     return results.map((r) => ({
       id: String(r.id),
@@ -282,6 +444,37 @@ export class ValuePrismRepository {
       map.set(String(r.security_id), JSON.parse(String(r.report_json)) as ValueTrapReport);
     }
     return map;
+  }
+
+  /** Targeted report lookup for a subset of securities (chunked IN queries). */
+  async getValueTrapReportsForSecurities(securityIds: string[]): Promise<Map<string, ValueTrapReport>> {
+    const map = new Map<string, ValueTrapReport>();
+    if (securityIds.length === 0) return map;
+    if (!this.db) {
+      const wanted = new Set(securityIds);
+      for (const report of SEED_VALUE_TRAP_REPORTS) {
+        if (wanted.has(report.securityId)) map.set(report.securityId, report);
+      }
+      return map;
+    }
+    await this.init();
+    for (let i = 0; i < securityIds.length; i += 500) {
+      const chunk = securityIds.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT security_id, report_json FROM value_trap_reports WHERE security_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      for (const r of results) {
+        map.set(String(r.security_id), JSON.parse(String(r.report_json)) as ValueTrapReport);
+      }
+    }
+    return map;
+  }
+
+  async getValueTrapReport(securityId: string): Promise<ValueTrapReport | null> {
+    const reports = await this.getValueTrapReportsForSecurities([securityId]);
+    return reports.get(securityId) ?? null;
   }
 
   async getGlobalBriefing(): Promise<DailyBriefing> {
@@ -932,8 +1125,7 @@ export class ValuePrismRepository {
   }
 
   async addWatchlistItem(userId: string, figi: string): Promise<boolean> {
-    const secs = await this.getAllSecurities();
-    const sec = secs.find((s) => s.shareClassFigi === figi || s.id === figi);
+    const sec = await this.getSecurityByIdentifier(figi);
     if (!sec) return false;
     if (!this.db) return true;
     await this.init();

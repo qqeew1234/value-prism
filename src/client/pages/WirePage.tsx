@@ -89,7 +89,7 @@ export function WirePage() {
           style={{ background: 'var(--accent-blue)' }}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>{syncing ? 'Running 6-Stage Sync…' : 'Run Batch Sync Now'}</span>
+          <span>{syncing ? t('wire.runningSync') : t('wire.runSync')}</span>
         </button>
       </div>
 
@@ -102,7 +102,7 @@ export function WirePage() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                Daily Ingestion & Gemini Batch Pipeline
+                {t('wire.pipelineTitle')}
               </span>
               <span className="font-mono-num px-2 py-0.5 rounded border" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
                 Cron: {syncStatus.cronSchedule} UTC
@@ -115,10 +115,10 @@ export function WirePage() {
                 ) : (
                   <AlertCircle className="w-3.5 h-3.5" style={{ color: 'var(--warning)' }} aria-hidden="true" />
                 )}
-                Last run ({syncStatus.latestRun.triggerSource}): {syncStatus.latestRun.completedAt.slice(0, 19).replace('T', ' ')} UTC
+                {t('wire.lastRun')} ({syncStatus.latestRun.triggerSource}): {syncStatus.latestRun.completedAt.slice(0, 19).replace('T', ' ')} UTC
               </span>
             ) : (
-              <span style={{ color: 'var(--ink-muted)' }}>No batch sync executed yet in this D1 instance</span>
+              <span style={{ color: 'var(--ink-muted)' }}>{t('wire.noRuns')}</span>
             )}
           </div>
 
@@ -158,7 +158,7 @@ export function WirePage() {
                     </span>
                   </div>
                   <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                    {st.count} items · {st.durationMs}ms
+                    {st.count} {t('wire.items')} · {st.durationMs}ms
                   </div>
                 </div>
               ))}
@@ -176,7 +176,7 @@ export function WirePage() {
           type="text"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Filter by ticker, company, or filing code…"
+          placeholder={t('wire.filterPlaceholder')}
           className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
         />
@@ -187,14 +187,14 @@ export function WirePage() {
           className="px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
         >
-          <option value="">All Catalysts</option>
-          <option value="buyback">Buyback</option>
-          <option value="dividend">Dividend</option>
-          <option value="insider_cluster">Insider Cluster</option>
-          <option value="activist_stake">Activist &gt;5%</option>
-          <option value="governance_reform">Governance Reform</option>
-          <option value="mna_spinoff">M&amp;A / Spin-off</option>
-          <option value="earnings_guidance">Earnings Guidance</option>
+          <option value="">{t('wire.allCatalysts')}</option>
+          <option value="buyback">{t('catalyst.buyback')}</option>
+          <option value="dividend">{t('catalyst.dividend')}</option>
+          <option value="insider_cluster">{t('catalyst.insider_cluster')}</option>
+          <option value="activist_stake">{t('catalyst.activist_stake')}</option>
+          <option value="governance_reform">{t('catalyst.governance_reform')}</option>
+          <option value="mna_spinoff">{t('catalyst.mna_spinoff')}</option>
+          <option value="earnings_guidance">{t('catalyst.earnings_guidance')}</option>
         </select>
 
         <select
@@ -203,7 +203,7 @@ export function WirePage() {
           className="px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
         >
-          <option value="">All Filing Regimes</option>
+          <option value="">{t('wire.allRegimes')}</option>
           <option value="SEC_EDGAR">US SEC EDGAR</option>
           <option value="JP_EDINET">Japan FSA EDINET v2</option>
           <option value="UK_RNS">UK LSE RNS / FCA</option>
@@ -219,7 +219,7 @@ export function WirePage() {
         >
           <div className="flex items-center gap-2">
             <Newspaper className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-            <h2 className="text-base font-bold">Deduplicated Catalyst News Clusters ({data.news.length})</h2>
+            <h2 className="text-base font-bold">{t('wire.newsClusters')} ({data.news.length})</h2>
           </div>
 
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -275,7 +275,7 @@ export function WirePage() {
         >
           <div className="flex items-center gap-2">
             <FileCheck2 className="w-4 h-4" style={{ color: 'var(--positive)' }} aria-hidden="true" />
-            <h2 className="text-base font-bold">Official Regulatory Filings ({data.filings.length})</h2>
+            <h2 className="text-base font-bold">{t('wire.officialFilings')} ({data.filings.length})</h2>
           </div>
 
           <div className="space-y-3">
@@ -302,7 +302,7 @@ export function WirePage() {
                     style={{ color: 'var(--accent-blue)' }}
                   >
                     <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                    Official Source
+                    {t('wire.officialSource')}
                   </a>
                   <span className="font-mono-num text-[11px]" style={{ color: 'var(--ink-muted)' }}>
                     {f.filedAt.slice(0, 10)}

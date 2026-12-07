@@ -41,4 +41,40 @@ test.describe('Value Prism Global Terminal E2E', () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test('isolates lazy-route load failures in the route ErrorBoundary instead of white-screening', async ({ page }) => {
+    await page.route('**/ScreenerPage.tsx*', (route) => route.abort());
+    await page.goto('/screener');
+    await expect(page.getByRole('heading', { name: 'This view failed to render' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry View' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to Global Pulse' })).toBeVisible();
+  });
+
+  test('quick search finds Toyota and opens its workbench', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Global Developed Value Universe Map' })).toBeVisible();
+    await page.getByRole('button', { name: 'Open quick equity search' }).click();
+    await page.getByPlaceholder('Search ticker, FIGI, or company…').fill('toyota');
+    // Modal hit accessible name concatenates ticker+name without separator (unique vs treemap tile).
+    const hit = page.getByRole('button', { name: /7203Toyota Motor Corporation/ });
+    await expect(hit).toBeVisible();
+    await hit.click();
+    await expect(page).toHaveURL(/\/stocks\//);
+    await expect(page.getByRole('heading', { name: 'Toyota Motor Corporation' })).toBeVisible();
+  });
+
+  test('auth tier cycles Guest → Free → Pro and locale toggle switches UI to Korean', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByText('Global Developed Value Universe Map')).toBeVisible();
+
+    // Guest → Free (5/day) → Pro (50/day demo identity outside production)
+    await page.getByRole('button', { name: 'Guest' }).click();
+    await expect(page.getByRole('button', { name: 'Free (5/d)' })).toBeVisible();
+    await page.getByRole('button', { name: 'Free (5/d)' }).click();
+    await expect(page.getByRole('button', { name: 'Pro (50/d)' })).toBeVisible();
+
+    // EN → KO toggle re-renders dictionary strings
+    await page.getByRole('button', { name: 'Toggle UI language between English and Korean' }).click();
+    await expect(page.getByText('글로벌 선진 가치주 유니버스 맵')).toBeVisible();
+  });
 });

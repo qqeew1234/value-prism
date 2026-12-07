@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, SlidersHorizontal, Layers, Globe2, RefreshCw } from 'lucide-react';
 import { formatMultiple, formatPct } from '@/shared/currency';
+import { useI18n } from '@/client/lib/i18n';
 import type { AnchorEtf, ExchangeListing, RebalancingDiff, Security, ThesisStatus } from '@/shared/types';
 
 interface EtfHoldingRow extends Security {
@@ -22,14 +23,15 @@ interface EtfDetailResponse {
   peerEtfs: AnchorEtf[];
 }
 
-function thesisPill(status: ThesisStatus) {
-  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: 'Strengthening' };
-  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: 'Intact' };
-  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: 'Watch Caution' };
-  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: 'Value Trap Risk' };
+function thesisPill(status: ThesisStatus, t: (key: string) => string) {
+  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: t('thesis.strengthening') };
+  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: t('thesis.intact') };
+  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: t('thesis.watch_caution') };
+  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: t('thesis.value_trap_risk') };
 }
 
 export function EtfDetailPage() {
+  const { t } = useI18n();
   const { ticker } = useParams<{ ticker: string }>();
   const [data, setData] = useState<EtfDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function EtfDetailPage() {
         <div className="text-base font-bold">{error}</div>
         <Link to="/etfs" className="inline-flex items-center gap-1.5 text-sm font-semibold hover:underline" style={{ color: 'var(--accent-blue)' }}>
           <ArrowLeft className="w-4 h-4" />
-          Back to Anchor ETFs
+          {t('etfDetail.backToList')}
         </Link>
       </div>
     );
@@ -81,7 +83,7 @@ export function EtfDetailPage() {
           style={{ color: 'var(--accent-blue)' }}
         >
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          All 7 Anchor ETFs
+          {t('etfDetail.allAnchors')}
         </Link>
 
         <div className="flex flex-wrap gap-1.5">
@@ -127,7 +129,7 @@ export function EtfDetailPage() {
               {etf.name}
             </h1>
             <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-              Benchmark: <strong>{etf.indexName}</strong> · Scope: {etf.regionScope}
+              {t('etfDetail.benchmark')} <strong>{etf.indexName}</strong> · {t('etfDetail.scope')} {etf.regionScope}
             </p>
           </div>
 
@@ -144,7 +146,7 @@ export function EtfDetailPage() {
               style={{ background: 'var(--accent-blue)' }}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              Open Holdings in Screener
+              {t('etfDetail.openInScreener')}
             </Link>
           </div>
         </div>
@@ -152,11 +154,11 @@ export function EtfDetailPage() {
         {/* KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
           {[
-            { label: 'Expense Ratio (TER)', value: `${etf.terPct.toFixed(2)}%` },
-            { label: 'AUM (USD)', value: `$${etf.aumBillionsUsd.toFixed(2)}B` },
-            { label: 'Weighted P/E', value: formatMultiple(etf.weightedPe) },
-            { label: 'Weighted P/B', value: formatMultiple(etf.weightedPb) },
-            { label: 'Indexed / Declared', value: `${etf.indexedHoldingsCount} / ${etf.holdingsCount}` },
+            { label: t('etfDetail.expenseRatio'), value: `${etf.terPct.toFixed(2)}%` },
+            { label: t('etfDetail.aum'), value: `$${etf.aumBillionsUsd.toFixed(2)}B` },
+            { label: t('etfDetail.weightedPe'), value: formatMultiple(etf.weightedPe) },
+            { label: t('etfDetail.weightedPb'), value: formatMultiple(etf.weightedPb) },
+            { label: t('etfDetail.indexedDeclared'), value: `${etf.indexedHoldingsCount} / ${etf.holdingsCount}` },
           ].map((kpi) => (
             <div key={kpi.label} className="rounded-lg p-3 border" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
               <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
@@ -178,7 +180,7 @@ export function EtfDetailPage() {
         >
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-            <h2 className="text-sm font-bold">GICS Sector Allocation (Indexed Constituents)</h2>
+            <h2 className="text-sm font-bold">{t('etfDetail.sectorAllocation')}</h2>
           </div>
           <div className="space-y-2.5">
             {sectorBreakdown.map((s) => (
@@ -201,7 +203,7 @@ export function EtfDetailPage() {
         >
           <div className="flex items-center gap-2">
             <Globe2 className="w-4 h-4" style={{ color: 'var(--positive)' }} aria-hidden="true" />
-            <h2 className="text-sm font-bold">Developed Market Country Exposure ({countryBreakdown.length} Markets)</h2>
+            <h2 className="text-sm font-bold">{t('etfDetail.countryExposure')} ({countryBreakdown.length} {t('etfDetail.markets')})</h2>
           </div>
           <div className="space-y-2.5">
             {countryBreakdown.slice(0, 8).map((c) => (
@@ -229,10 +231,10 @@ export function EtfDetailPage() {
       >
         <div className="px-5 py-3.5 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
           <h2 className="text-base font-bold">
-            {etf.ticker} Indexed Constituents ({holdings.length})
+            {etf.ticker} {t('etfDetail.constituentsWord')} ({holdings.length})
           </h2>
           <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-            Click any holding to open Value-Trap Workbench
+            {t('etfDetail.openWorkbenchHint')}
           </span>
         </div>
 
@@ -243,19 +245,19 @@ export function EtfDetailPage() {
                 className="border-b text-xs uppercase tracking-wider"
                 style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
               >
-                <th className="py-3 px-4 font-semibold">Security</th>
-                <th className="py-3 px-3 font-semibold text-right">ETF Weight</th>
+                <th className="py-3 px-4 font-semibold">{t('etfDetail.thSecurity')}</th>
+                <th className="py-3 px-3 font-semibold text-right">{t('etfDetail.thWeight')}</th>
                 <th className="py-3 px-3 font-semibold text-right">Fwd P/E</th>
                 <th className="py-3 px-3 font-semibold text-right">P/B</th>
-                <th className="py-3 px-3 font-semibold text-right">Sh. Yield</th>
+                <th className="py-3 px-3 font-semibold text-right">{t('etfDetail.thYield')}</th>
                 <th className="py-3 px-3 font-semibold text-center">F-Score</th>
-                <th className="py-3 px-3 font-semibold text-center">Overlap</th>
-                <th className="py-3 px-4 font-semibold">AI Thesis</th>
+                <th className="py-3 px-3 font-semibold text-center">{t('etfDetail.thOverlap')}</th>
+                <th className="py-3 px-4 font-semibold">{t('thesis.aiThesis')}</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {holdings.map((h) => {
-                const pill = thesisPill(h.thesisStatus);
+                const pill = thesisPill(h.thesisStatus, t);
                 return (
                   <tr key={h.id} style={{ height: 52 }}>
                     <td className="py-2.5 px-4">
@@ -304,7 +306,7 @@ export function EtfDetailPage() {
         >
           <div className="flex items-center gap-2">
             <RefreshCw className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-            <h2 className="text-base font-bold">{etf.ticker} Recent Rebalancing Events</h2>
+            <h2 className="text-base font-bold">{etf.ticker} {t('etfDetail.rebalancingEvents')}</h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {rebalancingDiffs.map((d) => (
