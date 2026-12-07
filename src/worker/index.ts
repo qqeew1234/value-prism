@@ -789,30 +789,6 @@ export function createApp() {
     return c.json(result);
   });
 
-  app.post('/api/stocks/:figi/forensic-audit', async (c) => {
-    const figi = c.req.param('figi');
-    const repo = new ValuePrismRepository(c.env?.DB);
-    const [securities, filings] = await Promise.all([repo.getAllSecurities(), repo.getFilings()]);
-    const security = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
-    if (!security) {
-      return c.json({ error: `Security not found: ${figi}` }, 404);
-    }
-
-    const geminiEnabled = isGeminiEnabled(c.env);
-    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
-    const urls = filings.filter((f) => f.securityId === security.id).map((f) => f.sourceUrl);
-    const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(security.name)}`];
-
-    const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
-    await repo.saveForensicAudit(audit);
-
-    return c.json({
-      geminiEnabled,
-      geminiMode: getGeminiMode(c.env),
-      audit,
-    });
-  });
-
   return app;
 }
 
