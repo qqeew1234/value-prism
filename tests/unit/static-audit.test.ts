@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ALLOWED_COUNTRY_CODES, validateDevelopedEquity } from '@/shared/allowlist';
+import {
+  buildContentSecurityPolicy,
+  buildSecurityHeaders,
+  INLINE_THEME_SCRIPT_SHA256,
+} from '@/shared/securityHeaders';
 import { SEED_HOLDINGS, SEED_LISTINGS, SEED_SECURITIES } from '@/worker/db/seedData';
 
 function collectFiles(dir: string, exts: string[]): string[] {
@@ -89,6 +95,48 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
       for (const p of secretPatterns) {
         expect(content, `Potential hardcoded secret in ${file}`).not.toMatch(p);
       }
+    }
+  });
+
+  it('keeps public/_headers in strict parity with the shared security-header policy', () => {
+    const headersFile = path.resolve(process.cwd(), 'public/_headers');
+    const content = fs.readFileSync(headersFile, 'utf8');
+
+    // Every base header + the production CSP from the single source module must appear verbatim.
+    const expected = buildSecurityHeaders({ production: true });
+    for (const [name, value] of Object.entries(expected)) {
+      expect(content, `${name} missing from public/_headers`).toContain(`${name}: ${value}`);
+    }
+
+    // The asset-served document must use the strict production CSP (no dev eval/inline scripts).
+    const prodCsp = buildContentSecurityPolicy({ production: true });
+    expect(prodCsp).not.toContain("'unsafe-inline' 'unsafe-eval'");
+    expect(content).toContain('Content-Security-Policy: ' + prodCsp);
+
+    // Content-hashed bundles stay immutable at the edge and in the browser.
+    expect(content).toMatch(/\/assets\/\*[\s\S]*?Cache-Control: public, max-age=31536000, immutable/);
+  });
+
+  it('keeps the CSP inline-script hash in sync with the theme bootstrap in index.html', async () => {
+    const extractInlineScript = (html: string): string | null => html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? null;
+    const sha256Base64 = (text: string): string =>
+      'sha256-' + crypto.createHash('sha256').update(text, 'utf8').digest('base64');
+
+    const sourceHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const sourceScript = extractInlineScript(sourceHtml);
+    expect(sourceScript, 'index.html must keep its inline theme-bootstrap script').toBeTruthy();
+    const sourceHash = sha256Base64(sourceScript!);
+    expect(
+      sourceHash,
+      `index.html inline script hash drifted from INLINE_THEME_SCRIPT_SHA256 — regenerate it (expected: ${sourceHash})`,
+    ).toBe(INLINE_THEME_SCRIPT_SHA256);
+
+    // If a production build is present, the served document must hash identically.
+    const distHtmlPath = path.resolve(process.cwd(), 'dist/client/index.html');
+    if (fs.existsSync(distHtmlPath)) {
+      const distScript = extractInlineScript(fs.readFileSync(distHtmlPath, 'utf8'));
+      expect(distScript).toBeTruthy();
+      expect(sha256Base64(distScript!)).toBe(INLINE_THEME_SCRIPT_SHA256);
     }
   });
 });

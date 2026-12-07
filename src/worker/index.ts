@@ -1,17 +1,22 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { getAllExchangeSessionStatuses } from '@/shared/timezone';
 import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/shared/compliance';
+import { buildSecurityHeaders } from '@/shared/securityHeaders';
 import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
 import { createCacheStore } from './lib/cache';
 import {
   extractSessionCookie,
   getDailyCopilotLimit,
+  isProductionEnvironment,
+  ProductionSecretError,
+  resolveSessionSecret,
   SESSION_COOKIE_NAME,
   signSessionToken,
   verifySessionToken,
+  type SessionUser,
 } from './lib/auth';
 import { fetchEcbFxRates } from './services/fx/frankfurter';
 import { createMarketDataProvider } from './services/market-data';
@@ -36,6 +41,8 @@ export interface Env {
   GROUNDING_DAILY_CAP?: string;
   SYNC_ADMIN_TOKEN?: string;
   SESSION_SECRET?: string;
+  /** Comma-separated allowlist of emails permitted to hold the `pro` Copilot tier. */
+  PRO_TIER_EMAILS?: string;
   ENVIRONMENT?: string;
 }
 
@@ -77,6 +84,53 @@ async function verifySyncTokenConstantTime(provided: string | undefined, expecte
     diff |= a[i] ^ b[i];
   }
   return diff === 0;
+}
+
+/**
+ * Session-verification helper with production fail-closed semantics: when `ENVIRONMENT=production`
+ * runs without `SESSION_SECRET`, every session verifies as unauthenticated instead of trusting
+ * tokens forged with the local development fallback secret.
+ */
+async function getAuthenticatedUser(c: Context<{ Bindings: Env }>): Promise<SessionUser | null> {
+  const token = extractSessionCookie(c.req.header('cookie'));
+  try {
+    return await verifySessionToken(token, resolveSessionSecret(c.env));
+  } catch (error) {
+    if (error instanceof ProductionSecretError) return null;
+    throw error;
+  }
+}
+
+/** Seeded demo Pro analyst — the only self-serve Pro identity outside production. */
+const DEMO_PRO_TIER_EMAIL = 'pro.analyst@valueprism.app';
+
+/**
+ * Prevents self-service Pro tier escalation: requests for `pro` are honored only for emails on the
+ * `PRO_TIER_EMAILS` allowlist (or the seeded demo identity in non-production). Everyone else is
+ * transparently downgraded to `free` instead of erroring, so the Copilot quota guard stays honest.
+ */
+function resolveRequestedTier(
+  env: Env | undefined,
+  requestedTier: 'free' | 'pro',
+  email: string,
+): { tier: 'free' | 'pro'; downgraded: boolean } {
+  if (requestedTier !== 'pro') {
+    return { tier: 'free', downgraded: false };
+  }
+  const normalizedEmail = email.trim().toLowerCase();
+  const allowRaw = env?.PRO_TIER_EMAILS?.trim();
+  if (allowRaw) {
+    const allowed = allowRaw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+      .includes(normalizedEmail);
+    return { tier: allowed ? 'pro' : 'free', downgraded: !allowed };
+  }
+  if (normalizedEmail === DEMO_PRO_TIER_EMAIL && !isProductionEnvironment(env)) {
+    return { tier: 'pro', downgraded: false };
+  }
+  return { tier: 'free', downgraded: true };
 }
 
 const ScreenerParamsSchema = z.object({
@@ -138,6 +192,17 @@ const CopilotBodySchema = z.object({
 export function createApp() {
   const app = new Hono<{ Bindings: Env }>();
 
+  // Security headers on worker-generated responses. Static asset responses (SPA document,
+  // /assets/*) never reach the worker (`run_worker_first: ["/api/*"]`) and get the identical
+  // policy from public/_headers — both derive from src/shared/securityHeaders.ts.
+  app.use('/api/*', async (c, next) => {
+    await next();
+    const headers = buildSecurityHeaders({ production: isProductionEnvironment(c.env) });
+    for (const [name, value] of Object.entries(headers)) {
+      c.res.headers.set(name, value);
+    }
+  });
+
   app.get('/api/health', async (c) => {
     const repo = new ValuePrismRepository(c.env?.DB);
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
@@ -151,6 +216,9 @@ export function createApp() {
       service: 'value-prism',
       status: audit.nonAllowlistedCount === 0 ? 'ok' : 'degraded',
       runtime: 'cloudflare-workers',
+      // Deployed edges must set ENVIRONMENT=production (wrangler vars) so Secure cookie flags
+      // and fail-closed secret guards activate; surfaced here to make a forgotten var visible.
+      environment: c.env?.ENVIRONMENT ?? 'development',
       storage: c.env?.DB ? 'cloudflare-d1' : 'in-memory-seed',
       cache: c.env?.VALUE_PRISM_KV ? 'cloudflare-kv' : 'in-memory',
       marketDataProvider: provider.providerName,
@@ -355,8 +423,7 @@ export function createApp() {
   });
 
   app.get('/api/auth/me', async (c) => {
-    const token = extractSessionCookie(c.req.header('cookie'));
-    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    const user = await getAuthenticatedUser(c);
     if (!user) {
       return c.json({ authenticated: false, user: null, dailyCopilotLimit: 0, dailyCopilotUsed: 0 });
     }
@@ -377,21 +444,33 @@ export function createApp() {
     if (!parsed.success) {
       return c.json({ error: 'Invalid session request', issues: parsed.error.issues }, 400);
     }
-    const userId = `usr-${parsed.data.tier}-${parsed.data.email.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16)}`;
+
+    let sessionSecret: string;
+    try {
+      sessionSecret = resolveSessionSecret(c.env);
+    } catch (error) {
+      if (error instanceof ProductionSecretError) {
+        return c.json({ error: error.message, code: 'SESSION_SECRET_REQUIRED' }, 503);
+      }
+      throw error;
+    }
+
+    // Pro tier is never self-service: allowlist-gated (or demo identity outside production).
+    const tierResolution = resolveRequestedTier(c.env, parsed.data.tier, parsed.data.email);
+    const tier = tierResolution.tier;
+    const email = parsed.data.email.toLowerCase();
+    const userId = `usr-${tier}-${email.replace(/[^a-z0-9]/g, '').slice(0, 16)}`;
     const repo = new ValuePrismRepository(c.env?.DB);
     await repo.upsertUser({
       id: userId,
-      email: parsed.data.email.toLowerCase(),
+      email,
       displayName: parsed.data.displayName,
-      tier: parsed.data.tier,
+      tier,
     });
 
-    const token = await signSessionToken(
-      { userId, email: parsed.data.email.toLowerCase(), displayName: parsed.data.displayName, tier: parsed.data.tier },
-      c.env?.SESSION_SECRET,
-    );
+    const token = await signSessionToken({ userId, email, displayName: parsed.data.displayName, tier }, sessionSecret);
 
-    const secureFlag = c.env?.ENVIRONMENT === 'production' ? '; Secure' : '';
+    const secureFlag = isProductionEnvironment(c.env) ? '; Secure' : '';
     c.header(
       'Set-Cookie',
       `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${secureFlag}`,
@@ -399,8 +478,10 @@ export function createApp() {
 
     return c.json({
       authenticated: true,
-      user: { userId, email: parsed.data.email.toLowerCase(), displayName: parsed.data.displayName, tier: parsed.data.tier },
-      dailyCopilotLimit: getDailyCopilotLimit(parsed.data.tier),
+      user: { userId, email, displayName: parsed.data.displayName, tier },
+      tierRequested: parsed.data.tier,
+      tierDowngraded: tierResolution.downgraded,
+      dailyCopilotLimit: getDailyCopilotLimit(tier),
       dailyCopilotUsed: 0,
     });
   });
@@ -411,8 +492,7 @@ export function createApp() {
   });
 
   app.get('/api/watchlist', async (c) => {
-    const token = extractSessionCookie(c.req.header('cookie'));
-    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    const user = await getAuthenticatedUser(c);
     if (!user) return c.json({ authenticated: false, figis: [] });
     const repo = new ValuePrismRepository(c.env?.DB);
     const figis = await repo.getWatchlistFigis(user.userId);
@@ -420,8 +500,7 @@ export function createApp() {
   });
 
   app.post('/api/watchlist/:figi', async (c) => {
-    const token = extractSessionCookie(c.req.header('cookie'));
-    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    const user = await getAuthenticatedUser(c);
     if (!user) return c.json({ error: 'Sign in required to save Watchlist items' }, 401);
     const repo = new ValuePrismRepository(c.env?.DB);
     const ok = await repo.addWatchlistItem(user.userId, c.req.param('figi'));
@@ -431,8 +510,7 @@ export function createApp() {
   });
 
   app.delete('/api/watchlist/:figi', async (c) => {
-    const token = extractSessionCookie(c.req.header('cookie'));
-    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    const user = await getAuthenticatedUser(c);
     if (!user) return c.json({ error: 'Sign in required' }, 401);
     const repo = new ValuePrismRepository(c.env?.DB);
     await repo.removeWatchlistItem(user.userId, c.req.param('figi'));
@@ -452,8 +530,7 @@ export function createApp() {
 
     let watchlistFigis: string[] | undefined;
     if (p.watchlistOnly) {
-      const token = extractSessionCookie(c.req.header('cookie'));
-      const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+      const user = await getAuthenticatedUser(c);
       watchlistFigis = user ? await repo.getWatchlistFigis(user.userId) : [];
     }
 
@@ -644,8 +721,7 @@ export function createApp() {
     }
 
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
-    const token = extractSessionCookie(c.req.header('cookie'));
-    const user = await verifySessionToken(token, c.env?.SESSION_SECRET);
+    const user = await getAuthenticatedUser(c);
 
     if (!user) {
       return c.json(
@@ -763,8 +839,17 @@ export function createApp() {
   });
 
   app.post('/api/jobs/sync', async (c) => {
-    const expectedToken = c.env?.SYNC_ADMIN_TOKEN;
-    if (expectedToken) {
+    const expectedToken = c.env?.SYNC_ADMIN_TOKEN?.trim();
+    if (!expectedToken) {
+      // Fail-closed: an open batch-sync trigger (heavy D1/KV + external API fan-out) must never
+      // be publicly invocable on the deployed edge.
+      if (isProductionEnvironment(c.env)) {
+        return c.json(
+          { error: 'SYNC_ADMIN_TOKEN must be configured in production before batch sync can be triggered.', code: 'SYNC_TOKEN_REQUIRED' },
+          503,
+        );
+      }
+    } else {
       const provided = c.req.header('x-sync-token');
       const valid = await verifySyncTokenConstantTime(provided, expectedToken);
       if (!valid) {

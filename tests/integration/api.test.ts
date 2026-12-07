@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from '@/worker/index';
+import { signSessionToken } from '@/worker/lib/auth';
 
 describe('Value Prism Hono Edge API Integration', () => {
   const app = createApp();
@@ -223,5 +224,145 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(syncBody.status).toBe('completed');
     expect(syncBody.fxUpdated).toBeGreaterThan(0);
     expect(syncBody.briefingsUpdated).toBe(1);
+  });
+});
+
+describe('Production Security Hardening (fail-closed guards)', () => {
+  const app = createApp();
+
+  it('applies security headers to worker-generated /api responses', async () => {
+    const res = await app.request('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(res.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain('frame-ancestors');
+  });
+
+  it('fails closed on POST /api/auth/session when production runs without SESSION_SECRET', async () => {
+    const res = await app.request(
+      '/api/auth/session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'tester@valueprism.app', displayName: 'Tester', tier: 'free' }),
+      },
+      { ENVIRONMENT: 'production' },
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe('SESSION_SECRET_REQUIRED');
+  });
+
+  it('invalidates dev-fallback-secret sessions when production runs without SESSION_SECRET', async () => {
+    // Token forged with the local development fallback secret (the pre-hardening attack vector).
+    const forgedToken = await signSessionToken(
+      { userId: 'usr-pro-attacker', email: 'attacker@valueprism.app', displayName: 'Attacker', tier: 'pro' },
+    );
+    const res = await app.request(
+      '/api/auth/me',
+      { headers: { cookie: `vp_session=${encodeURIComponent(forgedToken)}` } },
+      { ENVIRONMENT: 'production' },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { authenticated: boolean };
+    expect(body.authenticated).toBe(false);
+  });
+
+  it('sets the Secure cookie flag and honors the Pro tier allowlist in production', async () => {
+    const env = {
+      ENVIRONMENT: 'production',
+      SESSION_SECRET: 'production-session-secret',
+      PRO_TIER_EMAILS: 'lead@valueprism.app',
+    };
+
+    // Allowlisted email keeps the requested pro tier + Secure cookie.
+    const proRes = await app.request(
+      '/api/auth/session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'lead@valueprism.app', displayName: 'Lead', tier: 'pro' }),
+      },
+      env,
+    );
+    expect(proRes.status).toBe(200);
+    expect(proRes.headers.get('set-cookie')).toContain('; Secure');
+    const proBody = (await proRes.json()) as {
+      user: { tier: string };
+      tierRequested: string;
+      tierDowngraded: boolean;
+      dailyCopilotLimit: number;
+    };
+    expect(proBody.user.tier).toBe('pro');
+    expect(proBody.tierRequested).toBe('pro');
+    expect(proBody.tierDowngraded).toBe(false);
+    expect(proBody.dailyCopilotLimit).toBe(50);
+
+    // Non-allowlisted email is transparently downgraded to free instead of escalating.
+    const downgradeRes = await app.request(
+      '/api/auth/session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'visitor@valueprism.app', displayName: 'Visitor', tier: 'pro' }),
+      },
+      env,
+    );
+    expect(downgradeRes.status).toBe(200);
+    const downBody = (await downgradeRes.json()) as {
+      user: { tier: string };
+      tierDowngraded: boolean;
+      dailyCopilotLimit: number;
+    };
+    expect(downBody.user.tier).toBe('free');
+    expect(downBody.tierDowngraded).toBe(true);
+    expect(downBody.dailyCopilotLimit).toBe(5);
+
+    // Production without an allowlist downgrades even the seeded demo Pro identity.
+    const noAllowlistRes = await app.request(
+      '/api/auth/session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'pro.analyst@valueprism.app', displayName: 'Demo', tier: 'pro' }),
+      },
+      { ENVIRONMENT: 'production', SESSION_SECRET: 'production-session-secret' },
+    );
+    expect(noAllowlistRes.status).toBe(200);
+    const noAllowBody = (await noAllowlistRes.json()) as { user: { tier: string }; tierDowngraded: boolean };
+    expect(noAllowBody.user.tier).toBe('free');
+    expect(noAllowBody.tierDowngraded).toBe(true);
+  });
+
+  it('keeps the seeded demo Pro identity working outside production (dev UX unchanged)', async () => {
+    const res = await app.request('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'pro.analyst@valueprism.app', displayName: 'Demo', tier: 'pro' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { user: { tier: string }; tierDowngraded: boolean; dailyCopilotLimit: number };
+    expect(body.user.tier).toBe('pro');
+    expect(body.tierDowngraded).toBe(false);
+    expect(body.dailyCopilotLimit).toBe(50);
+  });
+
+  it('fails closed on POST /api/jobs/sync when production runs without SYNC_ADMIN_TOKEN', async () => {
+    const res = await app.request(
+      '/api/jobs/sync',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stages: ['fx_ecb'] }),
+      },
+      { ENVIRONMENT: 'production' },
+    );
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { code: string };
+    expect(body.code).toBe('SYNC_TOKEN_REQUIRED');
   });
 });

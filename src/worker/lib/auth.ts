@@ -15,6 +15,37 @@ export function getDailyCopilotLimit(tier: UserTier): number {
   return tier === 'pro' ? 50 : 5;
 }
 
+/** True when the worker is running with `ENVIRONMENT=production` (deployed edge). */
+export function isProductionEnvironment(env: { ENVIRONMENT?: string } | undefined): boolean {
+  return env?.ENVIRONMENT === 'production';
+}
+
+/** Fail-closed guard error: production must never fall back to the local development secret. */
+export class ProductionSecretError extends Error {
+  constructor(
+    message = 'SESSION_SECRET must be configured in production; refusing to use the local development fallback secret.',
+  ) {
+    super(message);
+    this.name = 'ProductionSecretError';
+  }
+}
+
+/**
+ * Resolves the HMAC session secret. Outside production it falls back to the local dev secret
+ * so `npm run dev` works without setup; in production a missing `SESSION_SECRET` throws
+ * (fail-closed) instead of silently signing forgeable sessions.
+ */
+export function resolveSessionSecret(
+  env: { SESSION_SECRET?: string; ENVIRONMENT?: string } | undefined,
+): string {
+  const secret = env?.SESSION_SECRET?.trim();
+  if (secret) return secret;
+  if (isProductionEnvironment(env)) {
+    throw new ProductionSecretError();
+  }
+  return DEFAULT_DEV_SECRET;
+}
+
 function toBase64Url(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 1) {

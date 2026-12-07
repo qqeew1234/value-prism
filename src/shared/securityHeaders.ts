@@ -1,0 +1,54 @@
+/**
+ * Central security-header policy, shared by two enforcement points:
+ *  1. The Hono worker middleware in `src/worker/index.ts` — applies to worker-generated
+ *     responses (`/api/*`, because `assets.run_worker_first` routes only API paths to the worker).
+ *  2. `public/_headers` — applies to Workers Static Asset responses (the SPA document and
+ *     hashed `/assets/*` bundles). Cloudflare does NOT apply `_headers` to worker-generated
+ *     responses, and the worker never sees asset requests, hence the dual enforcement.
+ *
+ * `tests/unit/static-audit.test.ts` asserts parity between this module and `public/_headers`
+ * so the two can never silently drift apart.
+ */
+
+const BASE_SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+};
+
+/**
+ * SHA-256 (base64) of the exact inline theme-bootstrap `<script>` text in `index.html`.
+ * CSP `script-src` allows only this inline script in production; editing that script
+ * requires regenerating this hash (the static audit test fails with the expected hash on drift).
+ */
+export const INLINE_THEME_SCRIPT_SHA256 = 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg=';
+
+export function buildContentSecurityPolicy(options: { production: boolean }): string {
+  const scriptSrc = options.production
+    ? `'self' '${INLINE_THEME_SCRIPT_SHA256}'`
+    : // Vite dev server injects inline HMR/React-preamble scripts and a ws:// socket.
+      "'self' 'unsafe-inline' 'unsafe-eval'";
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    // React inline style attributes need style-src-attr; <style> elements and stylesheets stay scoped.
+    "style-src-elem 'self' https://fonts.googleapis.com",
+    "style-src-attr 'unsafe-inline'",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
+export function buildSecurityHeaders(options: { production: boolean }): Record<string, string> {
+  return {
+    ...BASE_SECURITY_HEADERS,
+    'Content-Security-Policy': buildContentSecurityPolicy({ production: options.production }),
+  };
+}

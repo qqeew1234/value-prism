@@ -1,0 +1,19 @@
+# Security headers for Workers Static Asset responses (SPA document + hashed /assets/* bundles).
+# Worker-generated /api/* responses never reach static assets (run_worker_first: ["/api/*"]) and
+# receive the identical policy from the Hono middleware in src/worker/index.ts. Both derive from
+# src/shared/securityHeaders.ts — parity is enforced by tests/unit/static-audit.test.ts.
+#
+# NOTE: the Content-Security-Policy script hash covers the inline theme-bootstrap <script> in
+# index.html. If you edit that script, regenerate the hash and update BOTH this file and
+# INLINE_THEME_SCRIPT_SHA256 in src/shared/securityHeaders.ts (the audit test fails on drift).
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg='; style-src-elem 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+
+# Content-hashed bundles are immutable — cache them aggressively at the edge and browser.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
