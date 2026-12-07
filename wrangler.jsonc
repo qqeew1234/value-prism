@@ -16,7 +16,7 @@
   },
   "routes": [
     {
-      "pattern": "value-prism.yunyun.page",
+      "pattern": "valueprism.yunyun.page",
       "custom_domain": true
     }
   ],

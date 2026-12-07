@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 
-const target = (process.env.VITE_API_PROXY_TARGET || 'https://value-prism.yunyun.page').trim();
+const target = (process.env.VITE_API_PROXY_TARGET || 'https://valueprism.yunyun.page').trim();
 console.log(`[dev:remote] Proxying /api/* -> ${target}`);
 
 const extraArgs = process.argv.slice(2);
