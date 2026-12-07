@@ -9,6 +9,7 @@ import {
   Layers,
   Star,
   FileSearch,
+  GitCompareArrows,
 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
@@ -22,9 +23,13 @@ import type {
   DailyBar,
   EtfHoldingSnapshot,
   ExchangeListing,
+  FactorPercentileProfile,
   NewsEventCluster,
+  NormalizedReturnPoint,
+  Range52W,
   RegulatoryFiling,
   Security,
+  SmaPoint,
   ValueTrapReport,
 } from '@/shared/types';
 
@@ -40,6 +45,7 @@ interface StockDetailResponse {
     fcfYieldPct: number;
     shareholderYieldPct: number;
   };
+  factorPercentiles?: FactorPercentileProfile;
   peers: Array<Security & { primaryTicker: string; primaryMic: string; thesisStatus: string }>;
   news: NewsEventCluster[];
   filings: RegulatoryFiling[];
@@ -68,6 +74,11 @@ export function StockWorkbenchPage() {
   const [range, setRange] = useState<'1M' | '3M' | '6M' | '1Y'>('6M');
   const [bars, setBars] = useState<DailyBar[]>([]);
   const [markers, setMarkers] = useState<ChartEventMarker[]>([]);
+  const [sma20, setSma20] = useState<SmaPoint[]>([]);
+  const [sma50, setSma50] = useState<SmaPoint[]>([]);
+  const [range52w, setRange52w] = useState<Range52W | null>(null);
+  const [selectedBenchmarkEtf, setSelectedBenchmarkEtf] = useState('');
+  const [benchmarkSeries, setBenchmarkSeries] = useState<{ etfTicker: string; points: NormalizedReturnPoint[] } | null>(null);
   const [activeTab, setActiveTab] = useState<'news' | 'filings' | 'etfs'>('news');
   const [forensicAudit, setForensicAudit] = useState<{ audit: ValueTrapReport; geminiMode: string } | null>(null);
   const [runningForensic, setRunningForensic] = useState(false);
@@ -100,20 +111,39 @@ export function StockWorkbenchPage() {
 
   useEffect(() => {
     if (!figi || !activeListingId) return;
-    fetch(`/api/stocks/${encodeURIComponent(figi)}/bars?listingId=${encodeURIComponent(activeListingId)}&range=${range}`)
-      .then((r) => r.json() as Promise<{ bars?: DailyBar[]; markers?: ChartEventMarker[] }>)
+    const params = new URLSearchParams({
+      listingId: activeListingId,
+      range,
+    });
+    if (selectedBenchmarkEtf) params.set('benchmarkEtf', selectedBenchmarkEtf);
+    fetch(`/api/stocks/${encodeURIComponent(figi)}/bars?${params.toString()}`)
+      .then(
+        (r) =>
+          r.json() as Promise<{
+            bars?: DailyBar[];
+            markers?: ChartEventMarker[];
+            sma20?: SmaPoint[];
+            sma50?: SmaPoint[];
+            range52w?: Range52W;
+            benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
+          }>,
+      )
       .then((d) => {
         setBars(d.bars ?? []);
         setMarkers(d.markers ?? []);
+        setSma20(d.sma20 ?? []);
+        setSma50(d.sma50 ?? []);
+        setRange52w(d.range52w ?? null);
+        setBenchmarkSeries(d.benchmarkSeries ?? null);
       })
       .catch(() => {});
-  }, [figi, activeListingId, range]);
+  }, [figi, activeListingId, range, selectedBenchmarkEtf]);
 
   if (!detail) {
     return <div className="h-96 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />;
   }
 
-  const { security, listings, etfHoldings, valueTrapReport, sectorMedians, peers, news, filings, groundingQuota } = detail;
+  const { security, listings, etfHoldings, valueTrapReport, sectorMedians, factorPercentiles, peers, news, filings, groundingQuota } = detail;
   const activeListing = listings.find((l) => l.id === activeListingId) ?? listings[0];
   const gbpNorm = normalizeLondonPence(activeListing.lastPrice, activeListing.currency);
   const pos = activeListing.dayChangePct >= 0;
@@ -160,6 +190,18 @@ export function StockWorkbenchPage() {
                   <Star className="w-3.5 h-3.5" fill={watchlistFigis.has(security.shareClassFigi) ? 'currentColor' : 'none'} aria-hidden="true" />
                   {watchlistFigis.has(security.shareClassFigi) ? 'Watched' : 'Watch'}
                 </button>
+                <Link
+                  to={`/compare?figis=${encodeURIComponent(security.shareClassFigi)}`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold hover:opacity-85"
+                  style={{
+                    background: 'var(--accent-blue-soft)',
+                    borderColor: 'var(--accent-blue-border)',
+                    color: 'var(--accent-blue)',
+                  }}
+                >
+                  <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t('stock.compareBtn')}
+                </Link>
               </div>
               <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
                 ISIN <span className="font-mono-num">{security.isin}</span> · {security.gicsIndustry} · Market Cap{' '}
@@ -231,6 +273,72 @@ export function StockWorkbenchPage() {
               ))}
             </div>
           </div>
+          {/* 52W (1Y) Trading Range + Shareholder Yield Breakdown */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            {range52w && range52w.high > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                    {t('stock.range52w')}
+                  </span>
+                  <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                    {formatCurrencyValue(range52w.low, activeListing.currency)} — {formatCurrencyValue(range52w.high, activeListing.currency)}
+                  </span>
+                </div>
+                <div className="relative h-2 rounded-full" style={{ background: 'var(--bg-surface-subtle)' }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{ width: `${range52w.positionPct}%`, background: 'var(--accent-blue)' }}
+                  />
+                  <span
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2"
+                    style={{
+                      left: `${range52w.positionPct}%`,
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--accent-blue)',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                  {t('stock.yieldBreakdown')}
+                </span>
+                <span className="font-mono-num font-bold" style={{ color: 'var(--positive)' }}>
+                  {security.shareholderYieldPct.toFixed(2)}%
+                </span>
+              </div>
+              <div className="h-2 rounded-full overflow-hidden flex" style={{ background: 'var(--bg-surface-subtle)' }}>
+                {security.shareholderYieldPct > 0 && (
+                  <>
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(security.dividendYieldPct / security.shareholderYieldPct) * 100}%`,
+                        background: 'var(--accent-blue)',
+                      }}
+                      title={`Dividend Yield: ${security.dividendYieldPct.toFixed(2)}%`}
+                    />
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${(security.buybackYieldPct / security.shareholderYieldPct) * 100}%`,
+                        background: 'var(--positive)',
+                      }}
+                      title={`Buyback Yield: ${security.buybackYieldPct.toFixed(2)}%`}
+                    />
+                  </>
+                )}
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                <span>Dividend {security.dividendYieldPct.toFixed(2)}%</span>
+                <span>Buyback {security.buybackYieldPct.toFixed(2)}%</span>
+              </div>
+            </div>
+          </div>
         </section>
 
         {/* TradingView Lightweight Charts v5 */}
@@ -240,7 +348,117 @@ export function StockWorkbenchPage() {
           currency={activeListing.currency}
           range={range}
           onRangeChange={setRange}
+          sma20={sma20}
+          sma50={sma50}
+          benchmarkSeries={benchmarkSeries}
+          availableEtfs={etfHoldings.map((h) => h.etfTicker)}
+          selectedBenchmarkEtf={selectedBenchmarkEtf}
+          onBenchmarkEtfChange={setSelectedBenchmarkEtf}
         />
+
+        {/* 5-Axis Quantitative Factor Percentile Card */}
+        {factorPercentiles && (
+          <section
+            className="rounded-xl border p-5"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+                {t('stock.factorRadar')}
+              </h2>
+              <span className="text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                Percentile vs {factorPercentiles.scope === 'sector' ? security.gicsSector : 'Developed Universe'} (n={factorPercentiles.sampleSize}) · Impersonal Quantitative Metric
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+              <div className="md:col-span-4 flex justify-center">
+                {(() => {
+                  const axes = [
+                    { label: 'Val', val: factorPercentiles.value },
+                    { label: 'FCF', val: factorPercentiles.cashFlow },
+                    { label: 'Qual', val: factorPercentiles.quality },
+                    { label: 'Yield', val: factorPercentiles.shareholderReturn },
+                    { label: 'ETF', val: factorPercentiles.etfConsensus },
+                  ];
+                  const cx = 90;
+                  const cy = 90;
+                  const rMax = 64;
+                  const toPoint = (idx: number, pct: number) => {
+                    const angle = (Math.PI * 2 * idx) / axes.length - Math.PI / 2;
+                    const r = (pct / 100) * rMax;
+                    return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+                  };
+                  const polygon = axes.map((a, i) => toPoint(i, a.val)).join(' ');
+                  return (
+                    <svg width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="5-axis factor percentile radar">
+                      {[25, 50, 75, 100].map((ring) => (
+                        <polygon
+                          key={ring}
+                          points={axes.map((_, i) => toPoint(i, ring)).join(' ')}
+                          fill="none"
+                          stroke="var(--border-default)"
+                          strokeWidth="1"
+                        />
+                      ))}
+                      <polygon
+                        points={polygon}
+                        fill="var(--accent-blue-soft)"
+                        stroke="var(--accent-blue)"
+                        strokeWidth="2"
+                      />
+                      {axes.map((a, i) => {
+                        const angle = (Math.PI * 2 * i) / axes.length - Math.PI / 2;
+                        const lx = cx + (rMax + 16) * Math.cos(angle);
+                        const ly = cy + (rMax + 16) * Math.sin(angle);
+                        return (
+                          <text
+                            key={a.label}
+                            x={lx}
+                            y={ly}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fontSize="10"
+                            fontWeight="700"
+                            fill="var(--ink-secondary)"
+                          >
+                            {a.label}
+                          </text>
+                        );
+                      })}
+                    </svg>
+                  );
+                })()}
+              </div>
+              <div className="md:col-span-8 space-y-2.5">
+                {[
+                  { label: 'Valuation (Fwd P/E · P/B)', val: factorPercentiles.value },
+                  { label: 'Cash Flow (FCF Yield · EV/CFO)', val: factorPercentiles.cashFlow },
+                  { label: 'Accounting Quality (Piotroski F-Score)', val: factorPercentiles.quality },
+                  { label: 'Shareholder Return (Div + Buyback)', val: factorPercentiles.shareholderReturn },
+                  { label: '7-ETF Consensus Overlap', val: factorPercentiles.etfConsensus },
+                ].map((axis) => (
+                  <div key={axis.label} className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span style={{ color: 'var(--ink-secondary)' }}>{axis.label}</span>
+                      <span className="font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
+                        P{axis.val}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-surface-subtle)' }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${axis.val}%`,
+                          background: axis.val >= 70 ? 'var(--positive)' : axis.val >= 40 ? 'var(--accent-blue)' : 'var(--warning)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* MSCI 3-Factor Value Scorecard + Piotroski F-Score 9-Signal Matrix */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

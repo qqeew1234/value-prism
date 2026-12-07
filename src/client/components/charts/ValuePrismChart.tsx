@@ -1,16 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  AreaSeries,
   CandlestickSeries,
   ColorType,
   createChart,
   createSeriesMarkers,
   HistogramSeries,
+  LineSeries,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { useTheme } from '@/client/lib/theme';
-import type { ChartEventMarker, DailyBar } from '@/shared/types';
+import { formatPct } from '@/shared/currency';
+import { normalizeBarsToPctReturn } from '@/shared/analytics';
+import type { ChartEventMarker, DailyBar, NormalizedReturnPoint, SmaPoint } from '@/shared/types';
 
 interface ValuePrismChartProps {
   bars: DailyBar[];
@@ -18,13 +22,30 @@ interface ValuePrismChartProps {
   currency: string;
   range: '1M' | '3M' | '6M' | '1Y';
   onRangeChange: (range: '1M' | '3M' | '6M' | '1Y') => void;
+  sma20?: SmaPoint[];
+  sma50?: SmaPoint[];
+  benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
+  availableEtfs?: string[];
+  selectedBenchmarkEtf?: string;
+  onBenchmarkEtfChange?: (etf: string) => void;
 }
 
 const RANGES: Array<'1M' | '3M' | '6M' | '1Y'> = ['1M', '3M', '6M', '1Y'];
+const EMPTY_SMA: SmaPoint[] = [];
+const EMPTY_ETFS: string[] = [];
+
+interface HoverLegend {
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  changePct: number;
+}
 
 /**
  * TradingView Lightweight Charts v5 implementation:
- * - Explicit ESM v5 series imports (CandlestickSeries, HistogramSeries, createSeriesMarkers)
+ * - Explicit ESM v5 series imports (CandlestickSeries, AreaSeries, LineSeries, HistogramSeries, createSeriesMarkers)
  * - Strictly UTC seconds timestamps
  * - Apache 2.0 NOTICE compliance via layout: { attributionLogo: true }
  */
@@ -34,9 +55,35 @@ export function ValuePrismChart({
   currency,
   range,
   onRangeChange,
+  sma20 = EMPTY_SMA,
+  sma50 = EMPTY_SMA,
+  benchmarkSeries = null,
+  availableEtfs = EMPTY_ETFS,
+  selectedBenchmarkEtf = '',
+  onBenchmarkEtfChange,
 }: ValuePrismChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
+  const [chartMode, setChartMode] = useState<'candle' | 'area'>('candle');
+  const [showSma20, setShowSma20] = useState(false);
+  const [showSma50, setShowSma50] = useState(false);
+  const [hoverLegend, setHoverLegend] = useState<HoverLegend | null>(null);
+
+  const isBenchmarkMode = Boolean(selectedBenchmarkEtf && benchmarkSeries && benchmarkSeries.points.length > 0);
+
+  const latestBar = bars.length > 0 ? bars[bars.length - 1] : null;
+  const activeLegend: HoverLegend | null =
+    hoverLegend ??
+    (latestBar
+      ? {
+          open: latestBar.open,
+          high: latestBar.high,
+          low: latestBar.low,
+          close: latestBar.close,
+          volume: latestBar.volume,
+          changePct: latestBar.open > 0 ? ((latestBar.close - latestBar.open) / latestBar.open) * 100 : 0,
+        }
+      : null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -70,60 +117,145 @@ export function ValuePrismChart({
       },
     });
 
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: isDark ? '#22C55E' : '#15803D',
-      downColor: isDark ? '#EF4444' : '#B91C1C',
-      borderVisible: false,
-      wickUpColor: isDark ? '#22C55E' : '#15803D',
-      wickDownColor: isDark ? '#EF4444' : '#B91C1C',
-    });
-
-    const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: '',
-    });
-
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
-    });
-
     const sortedBars = [...bars].sort((a, b) => a.timestampSec - b.timestampSec);
+    const barByTs = new Map(sortedBars.map((b) => [b.timestampSec, b]));
 
-    candleSeries.setData(
-      sortedBars.map((b) => ({
-        time: b.timestampSec as UTCTimestamp,
+    if (isBenchmarkMode && benchmarkSeries) {
+      const stockPct = normalizeBarsToPctReturn(sortedBars);
+      const stockLine = chart.addSeries(LineSeries, {
+        color: isDark ? '#60A5FA' : '#1D4ED8',
+        lineWidth: 2,
+        priceFormat: {
+          type: 'custom',
+          formatter: (price: number) => `${price >= 0 ? '+' : ''}${price.toFixed(1)}%`,
+        },
+      });
+      stockLine.setData(stockPct.map((p) => ({ time: p.timestampSec as UTCTimestamp, value: p.pctReturn })));
+
+      const etfLine = chart.addSeries(LineSeries, {
+        color: isDark ? '#F59E0B' : '#D97706',
+        lineWidth: 2,
+        lineStyle: 2,
+        priceFormat: {
+          type: 'custom',
+          formatter: (price: number) => `${price >= 0 ? '+' : ''}${price.toFixed(1)}%`,
+        },
+      });
+      etfLine.setData(
+        benchmarkSeries.points.map((p) => ({
+          time: p.timestampSec as UTCTimestamp,
+          value: p.pctReturn,
+        })),
+      );
+    } else {
+      const primarySeries =
+        chartMode === 'candle'
+          ? chart.addSeries(CandlestickSeries, {
+              upColor: isDark ? '#22C55E' : '#15803D',
+              downColor: isDark ? '#EF4444' : '#B91C1C',
+              borderVisible: false,
+              wickUpColor: isDark ? '#22C55E' : '#15803D',
+              wickDownColor: isDark ? '#EF4444' : '#B91C1C',
+            })
+          : chart.addSeries(AreaSeries, {
+              lineColor: isDark ? '#60A5FA' : '#1D4ED8',
+              topColor: isDark ? 'rgba(96, 165, 250, 0.30)' : 'rgba(29, 78, 216, 0.22)',
+              bottomColor: isDark ? 'rgba(96, 165, 250, 0.02)' : 'rgba(29, 78, 216, 0.02)',
+              lineWidth: 2,
+            });
+
+      if (chartMode === 'candle') {
+        primarySeries.setData(
+          sortedBars.map((b) => ({
+            time: b.timestampSec as UTCTimestamp,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+          })),
+        );
+      } else {
+        primarySeries.setData(
+          sortedBars.map((b) => ({
+            time: b.timestampSec as UTCTimestamp,
+            value: b.close,
+          })),
+        );
+      }
+
+      const volumeSeries = chart.addSeries(HistogramSeries, {
+        priceFormat: { type: 'volume' },
+        priceScaleId: '',
+      });
+      volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+      });
+      volumeSeries.setData(
+        sortedBars.map((b) => ({
+          time: b.timestampSec as UTCTimestamp,
+          value: b.volume,
+          color:
+            b.close >= b.open
+              ? isDark
+                ? 'rgba(34, 197, 94, 0.25)'
+                : 'rgba(21, 128, 61, 0.2)'
+              : isDark
+                ? 'rgba(239, 68, 68, 0.25)'
+                : 'rgba(185, 28, 28, 0.2)',
+        })),
+      );
+
+      if (showSma20 && sma20.length > 0) {
+        const sma20Series = chart.addSeries(LineSeries, {
+          color: '#2563EB',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        sma20Series.setData(sma20.map((p) => ({ time: p.timestampSec as UTCTimestamp, value: p.value })));
+      }
+
+      if (showSma50 && sma50.length > 0) {
+        const sma50Series = chart.addSeries(LineSeries, {
+          color: '#D97706',
+          lineWidth: 1,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        sma50Series.setData(sma50.map((p) => ({ time: p.timestampSec as UTCTimestamp, value: p.value })));
+      }
+
+      if (markers.length > 0) {
+        const v5Markers: SeriesMarker<Time>[] = markers.map((m) => ({
+          time: m.time as UTCTimestamp,
+          position: m.position,
+          color: m.color,
+          shape: m.shape,
+          text: m.text,
+        }));
+        createSeriesMarkers(primarySeries, v5Markers);
+      }
+    }
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || typeof param.time !== 'number') {
+        setHoverLegend(null);
+        return;
+      }
+      const b = barByTs.get(param.time);
+      if (!b) {
+        setHoverLegend(null);
+        return;
+      }
+      setHoverLegend({
         open: b.open,
         high: b.high,
         low: b.low,
         close: b.close,
-      })),
-    );
-
-    volumeSeries.setData(
-      sortedBars.map((b) => ({
-        time: b.timestampSec as UTCTimestamp,
-        value: b.volume,
-        color:
-          b.close >= b.open
-            ? isDark
-              ? 'rgba(34, 197, 94, 0.25)'
-              : 'rgba(21, 128, 61, 0.2)'
-            : isDark
-              ? 'rgba(239, 68, 68, 0.25)'
-              : 'rgba(185, 28, 28, 0.2)',
-      })),
-    );
-
-    if (markers.length > 0) {
-      const v5Markers: SeriesMarker<Time>[] = markers.map((m) => ({
-        time: m.time as UTCTimestamp,
-        position: m.position,
-        color: m.color,
-        shape: m.shape,
-        text: m.text,
-      }));
-      createSeriesMarkers(candleSeries, v5Markers);
-    }
+        volume: b.volume,
+        changePct: b.open > 0 ? ((b.close - b.open) / b.open) * 100 : 0,
+      });
+    });
 
     chart.timeScale().fitContent();
 
@@ -140,7 +272,7 @@ export function ValuePrismChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [bars, markers, theme]);
+  }, [bars, markers, theme, chartMode, showSma20, showSma50, sma20, sma50, isBenchmarkMode, benchmarkSeries]);
 
   return (
     <div
@@ -152,40 +284,136 @@ export function ValuePrismChart({
       }}
     >
       <div
-        className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+        className="px-4 py-3 border-b space-y-2"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div className="flex items-center gap-3 text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
-          <span>Price & Volume ({currency})</span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full" style={{ background: '#1D4ED8' }} />
-            Filings
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full" style={{ background: '#4338CA' }} />
-            Buybacks / Catalysts
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-sm" style={{ background: '#15803D' }} />
-            ETF Rebalancing
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+            <span>{isBenchmarkMode ? `Relative Return (%) vs ${benchmarkSeries?.etfTicker}` : `Price & Volume (${currency})`}</span>
+
+            {!isBenchmarkMode && (
+              <>
+                <div
+                  className="inline-flex rounded-md border p-0.5"
+                  style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}
+                >
+                  {(['candle', 'area'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChartMode(m)}
+                      className="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer capitalize"
+                      style={{
+                        background: chartMode === m ? 'var(--bg-surface)' : 'transparent',
+                        color: chartMode === m ? 'var(--accent-blue)' : 'var(--ink-muted)',
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSma20((v) => !v)}
+                  className="px-2 py-0.5 rounded border text-[11px] font-mono-num font-semibold cursor-pointer"
+                  style={{
+                    background: showSma20 ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: showSma20 ? 'var(--accent-blue-border)' : 'var(--border-subtle)',
+                    color: showSma20 ? 'var(--accent-blue)' : 'var(--ink-muted)',
+                  }}
+                >
+                  SMA 20
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSma50((v) => !v)}
+                  className="px-2 py-0.5 rounded border text-[11px] font-mono-num font-semibold cursor-pointer"
+                  style={{
+                    background: showSma50 ? 'var(--warning-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: showSma50 ? 'var(--warning)' : 'var(--border-subtle)',
+                    color: showSma50 ? 'var(--warning-ink)' : 'var(--ink-muted)',
+                  }}
+                >
+                  SMA 50
+                </button>
+              </>
+            )}
+
+            {onBenchmarkEtfChange && (
+              <select
+                value={selectedBenchmarkEtf}
+                onChange={(e) => onBenchmarkEtfChange(e.target.value)}
+                aria-label="Compare against Anchor ETF"
+                className="px-2 py-0.5 rounded border text-[11px] font-mono-num font-semibold outline-none cursor-pointer"
+                style={{
+                  background: selectedBenchmarkEtf ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',
+                  borderColor: selectedBenchmarkEtf ? 'var(--accent-blue-border)' : 'var(--border-subtle)',
+                  color: selectedBenchmarkEtf ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+                }}
+              >
+                <option value="">vs ETF: Off</option>
+                {(availableEtfs.length > 0 ? availableEtfs : ['IWVL', 'EFV', 'VTV', 'DFIV']).map((etf) => (
+                  <option key={etf} value={etf}>
+                    vs {etf} (%)
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          <div
+            className="inline-flex rounded-lg border p-0.5"
+            style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}
+          >
+            {RANGES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => onRangeChange(r)}
+                className="px-2.5 py-1 rounded-md text-xs font-mono-num font-semibold cursor-pointer transition-colors"
+                style={{
+                  background: range === r ? 'var(--bg-surface)' : 'transparent',
+                  color: range === r ? 'var(--accent-blue)' : 'var(--ink-muted)',
+                }}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="inline-flex rounded-lg border p-0.5" style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}>
-          {RANGES.map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => onRangeChange(r)}
-              className="px-2.5 py-1 rounded-md text-xs font-mono-num font-semibold cursor-pointer transition-colors"
-              style={{
-                background: range === r ? 'var(--bg-surface)' : 'transparent',
-                color: range === r ? 'var(--accent-blue)' : 'var(--ink-muted)',
-              }}
-            >
-              {r}
-            </button>
-          ))}
+        {/* Dynamic OHLCV Crosshair Legend & Marker Key */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+          {activeLegend ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span>O <strong style={{ color: 'var(--ink-primary)' }}>{activeLegend.open.toFixed(2)}</strong></span>
+              <span>H <strong style={{ color: 'var(--ink-primary)' }}>{activeLegend.high.toFixed(2)}</strong></span>
+              <span>L <strong style={{ color: 'var(--ink-primary)' }}>{activeLegend.low.toFixed(2)}</strong></span>
+              <span>C <strong style={{ color: 'var(--ink-primary)' }}>{activeLegend.close.toFixed(2)}</strong></span>
+              <span style={{ color: activeLegend.changePct >= 0 ? 'var(--positive)' : 'var(--negative)' }}>
+                {formatPct(activeLegend.changePct)}
+              </span>
+              <span>Vol {(activeLegend.volume / 1_000_000).toFixed(2)}M</span>
+            </div>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-3 font-sans">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full" style={{ background: '#1D4ED8' }} />
+              Filings
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full" style={{ background: '#4338CA' }} />
+              Catalysts
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-sm" style={{ background: '#15803D' }} />
+              ETF Rebal
+            </span>
+          </div>
         </div>
       </div>
 

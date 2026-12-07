@@ -420,4 +420,154 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(missing2.status).toBe(404);
     expect(missing2.headers.get('x-cache')).not.toBe('HIT');
   });
+
+  it('GET /api/etfs/overlap and POST /api/etfs/xray return valid overlap matrix and look-through breakdowns', async () => {
+    const overlapRes = await app.request('/api/etfs/overlap');
+    expect(overlapRes.status).toBe(200);
+    const overlapBody = (await overlapRes.json()) as {
+      etfTickers: string[];
+      matrix: Record<string, Record<string, { weightOverlapPct: number; countOverlapPct: number }>>;
+    };
+    expect(overlapBody.etfTickers).toHaveLength(7);
+    expect(overlapBody.matrix.IWVL.IWVL.weightOverlapPct).toBe(100);
+
+    const xrayRes = await app.request('/api/etfs/xray', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        allocations: [
+          { ticker: 'IWVL', weightPct: 60 },
+          { ticker: 'AVDV', weightPct: 40 },
+        ],
+      }),
+    });
+    expect(xrayRes.status).toBe(200);
+    const xrayBody = (await xrayRes.json()) as {
+      uniqueSecuritiesCount: number;
+      weightedTerPct: number;
+      topHoldings: unknown[];
+      sectorBreakdown: unknown[];
+      countryBreakdown: unknown[];
+    };
+    expect(xrayBody.uniqueSecuritiesCount).toBeGreaterThan(10);
+    expect(xrayBody.weightedTerPct).toBeGreaterThan(0);
+    expect(xrayBody.topHoldings.length).toBeGreaterThan(0);
+    expect(xrayBody.sectorBreakdown.length).toBeGreaterThan(0);
+    expect(xrayBody.countryBreakdown.length).toBeGreaterThan(0);
+
+    const badXray = await app.request('/api/etfs/xray', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ allocations: [{ ticker: 'IWVL', weightPct: 0 }] }),
+    });
+    expect(badXray.status).toBe(400);
+  });
+
+  it('GET /api/compare returns 2-4 securities with normalized returns and rejects invalid requests', async () => {
+    const res = await app.request('/api/compare?figis=BBG001S5V8V9,BBG001S5K8S5&range=3M');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      range: string;
+      items: Array<{ security: { shareClassFigi: string }; normalizedSeries: Array<{ pctReturn: number }> }>;
+    };
+    expect(body.range).toBe('3M');
+    expect(body.items).toHaveLength(2);
+    expect(body.items[0].normalizedSeries.length).toBeGreaterThan(20);
+    expect(body.items[0].normalizedSeries[0].pctReturn).toBe(0);
+
+    const single = await app.request('/api/compare?figis=BBG001S5V8V9');
+    expect(single.status).toBe(400);
+
+    const missing = await app.request('/api/compare?figis=UNKNOWN1,UNKNOWN2');
+    expect(missing.status).toBe(404);
+  });
+
+  it('supports extended screener filters, search ETF hits, factor percentiles, and bars SMA/benchmark', async () => {
+    const scrRes = await app.request('/api/screener?regions=Western%20Europe&sectors=Energy&minOverlap=3');
+    expect(scrRes.status).toBe(200);
+    const scrBody = (await scrRes.json()) as {
+      rows: Array<{ region: string; gicsSector: string; etfOverlapCount: number }>;
+    };
+    expect(scrBody.rows.length).toBeGreaterThan(0);
+    for (const r of scrBody.rows) {
+      expect(r.region).toBe('Western Europe');
+      expect(r.gicsSector).toBe('Energy');
+      expect(r.etfOverlapCount).toBeGreaterThanOrEqual(3);
+    }
+
+    const searchRes = await app.request('/api/search?q=IWVL');
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as { etfHits: Array<{ ticker: string }> };
+    expect(searchBody.etfHits.some((e) => e.ticker === 'IWVL')).toBe(true);
+
+    const detailRes = await app.request('/api/stocks/BBG001S5V8V9');
+    expect(detailRes.status).toBe(200);
+    const detailBody = (await detailRes.json()) as {
+      factorPercentiles: { value: number; quality: number; sampleSize: number };
+    };
+    expect(detailBody.factorPercentiles.sampleSize).toBeGreaterThan(0);
+    expect(detailBody.factorPercentiles.value).toBeGreaterThanOrEqual(0);
+
+    const barsRes = await app.request('/api/stocks/BBG001S5V8V9/bars?range=6M&benchmarkEtf=IWVL');
+    expect(barsRes.status).toBe(200);
+    const barsBody = (await barsRes.json()) as {
+      sma20: unknown[];
+      sma50: unknown[];
+      range52w: { low: number; high: number };
+      benchmarkSeries: { etfTicker: string; points: unknown[] } | null;
+    };
+    expect(barsBody.sma20.length).toBeGreaterThan(50);
+    expect(barsBody.sma50.length).toBeGreaterThan(50);
+    expect(barsBody.range52w.high).toBeGreaterThanOrEqual(barsBody.range52w.low);
+    expect(barsBody.benchmarkSeries?.etfTicker).toBe('IWVL');
+    expect(barsBody.benchmarkSeries?.points.length).toBeGreaterThan(50);
+  });
+
+  it('POST /api/jobs/ingest-holdings ingests validated CSVs, rejects HTML (422), and enforces SYNC_ADMIN_TOKEN', async () => {
+    const validCsv = [
+      'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',
+      'INGA,"ING GROEP NV",Financials,Equity,"85,000,000.00",1.92,"5,500,000",15.42,"Netherlands","Euronext Amsterdam",EUR,NL0011821202',
+      'BABA,"ALIBABA GROUP",Consumer Discretionary,Equity,"20,000,000.00",0.40,"200,000",100,"China","Shanghai Stock Exchange",CNY,KYG017191142',
+    ].join('\n');
+
+    const okRes = await app.request('/api/jobs/ingest-holdings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv }, updateExistingOnly: true }),
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = (await okRes.json()) as { status: string; allowlistRejected: number; stepSummary: Array<{ count: number }> };
+    expect(okBody.status).toBe('completed');
+    expect(okBody.allowlistRejected).toBe(1);
+    expect(okBody.stepSummary[0].count).toBe(1);
+
+    const htmlRes = await app.request('/api/jobs/ingest-holdings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ holdingsCsvByEtf: { IWVL: '<!DOCTYPE html><html><body>Access Denied</body></html>' } }),
+    });
+    expect(htmlRes.status).toBe(422);
+
+    const prodNoToken = await app.request(
+      '/api/jobs/ingest-holdings',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv } }),
+      },
+      { ENVIRONMENT: 'production' } as Env,
+    );
+    expect(prodNoToken.status).toBe(503);
+
+    const badToken = await app.request(
+      '/api/jobs/ingest-holdings',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sync-token': 'wrong' },
+        body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv } }),
+      },
+      { SYNC_ADMIN_TOKEN: 'expected-secret' } as Env,
+    );
+    expect(badToken.status).toBe(401);
+  });
 });

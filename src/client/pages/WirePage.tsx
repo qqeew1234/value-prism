@@ -13,6 +13,13 @@ interface WireResponse {
 interface SyncStatusResponse {
   cronSchedule: string;
   adapters: Record<string, string>;
+  marketDataQuota?: {
+    dailyUsed: number;
+    dailyCap: number;
+    minuteUsed: number;
+    minuteCap: number;
+    restrictedExchanges: string[];
+  };
   latestRun: SyncRunRecord | null;
   recentRuns: SyncRunRecord[];
 }
@@ -60,7 +67,7 @@ export function WirePage() {
       await fetch('/api/jobs/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ maxReportsRefresh: 3 }),
+        body: JSON.stringify({ maxReportsRefresh: 3, updateExistingOnly: true }),
       });
       loadSyncStatus();
       loadWire();
@@ -129,9 +136,26 @@ export function WirePage() {
                 className="px-2.5 py-1 rounded-md border font-mono-num"
                 style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
               >
-                {k}: <strong style={{ color: v.includes('live') ? 'var(--positive)' : 'var(--ink-primary)' }}>{v}</strong>
+                {k}: <strong style={{ color: v.includes('live') || v === 'twelve-data' ? 'var(--positive)' : 'var(--ink-primary)' }}>{v}</strong>
               </span>
             ))}
+            {syncStatus.marketDataQuota && (
+              <span
+                className="px-2.5 py-1 rounded-md border font-mono-num"
+                style={{ background: 'var(--accent-blue-soft)', borderColor: 'var(--accent-blue-border)', color: 'var(--accent-blue)' }}
+                title={
+                  syncStatus.marketDataQuota.restrictedExchanges.length > 0
+                    ? `Plan-skipped MICs (24h): ${syncStatus.marketDataQuota.restrictedExchanges.join(', ')}`
+                    : 'Twelve Data credit circuit breaker'
+                }
+              >
+                Twelve Data Credits: <strong>{syncStatus.marketDataQuota.dailyUsed}/{syncStatus.marketDataQuota.dailyCap}</strong> day ·{' '}
+                <strong>{syncStatus.marketDataQuota.minuteUsed}/{syncStatus.marketDataQuota.minuteCap}</strong> min
+                {syncStatus.marketDataQuota.restrictedExchanges.length > 0
+                  ? ` · ${syncStatus.marketDataQuota.restrictedExchanges.length} MICs plan-skipped`
+                  : ''}
+              </span>
+            )}
           </div>
 
           {syncStatus.latestRun && (

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Download, RotateCcw, ArrowUpDown, Star } from 'lucide-react';
+import { Download, RotateCcw, ArrowUpDown, Star, Copy, Check, GitCompareArrows, Sparkles } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
-import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
+import type { RegionGroup, ThesisStatus, ValueStyleTag } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
 
 import { ALLOWED_COUNTRY_CODES } from '@/shared/allowlist';
@@ -12,12 +12,48 @@ import { ALLOWED_COUNTRY_CODES } from '@/shared/allowlist';
 const COUNTRIES = [...ALLOWED_COUNTRY_CODES];
 const PAGE_SIZE = 25;
 const ANCHOR_ETFS = ['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV'];
+const REGIONS: RegionGroup[] = ['North America', 'Western Europe', 'Asia-Pacific'];
+const GICS_SECTORS = [
+  'Financials',
+  'Energy',
+  'Industrials',
+  'Information Technology',
+  'Health Care',
+  'Consumer Discretionary',
+  'Consumer Staples',
+  'Materials',
+  'Communication Services',
+  'Utilities',
+];
 const VALUE_STYLES: Array<{ id: ValueStyleTag; labelKey: string }> = [
   { id: 'sector_relative_value', labelKey: 'style.sectorRelative' },
   { id: 'deep_absolute_value', labelKey: 'style.deepValue' },
   { id: 'small_cap_value', labelKey: 'style.smallCap' },
   { id: 'cap_weighted_value', labelKey: 'style.capWeighted' },
   { id: 'consensus_global_value', labelKey: 'style.consensus' },
+];
+
+interface ScreenerPreset {
+  id: string;
+  label: string;
+  apply: {
+    countries?: string[];
+    etfs?: string[];
+    minFScore?: number;
+    maxFwdPe?: string;
+    maxPb?: string;
+    minShareholderYield?: string;
+    minOverlap?: number;
+  };
+}
+
+const VALUE_PRESETS: ScreenerPreset[] = [
+  { id: 'deep-quality', label: 'Deep Value Quality (P/E≤11 · F≥7)', apply: { maxFwdPe: '11', minFScore: 7 } },
+  { id: 'high-yield', label: 'High Shareholder Yield (≥6%)', apply: { minShareholderYield: '6' } },
+  { id: 'consensus', label: 'Consensus Global (≥3 ETFs)', apply: { minOverlap: 3 } },
+  { id: 'japan-gov', label: 'Japan Governance Value', apply: { countries: ['JP'], minFScore: 6 } },
+  { id: 'small-cap', label: 'Small-Cap Value (AVDV)', apply: { etfs: ['AVDV'] } },
+  { id: 'low-pb', label: 'Low P/B (≤1.2x · F≥6)', apply: { maxPb: '1.2', minFScore: 6 } },
 ];
 
 function thesisBadgeStyle(status: ThesisStatus, t: (key: string) => string) {
@@ -30,13 +66,24 @@ function thesisBadgeStyle(status: ThesisStatus, t: (key: string) => string) {
 export function ScreenerPage() {
   const { t } = useI18n();
   const { watchlistFigis, toggleWatchlist } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [watchlistOnly, setWatchlistOnly] = useState(false);
 
-  const [selectedCountries, setSelectedCountries] = useState<string[]>([]);
+  const [selectedCountries, setSelectedCountries] = useState<string[]>(() => {
+    const initial = searchParams.get('countries');
+    return initial ? initial.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : [];
+  });
+  const [selectedRegions, setSelectedRegions] = useState<RegionGroup[]>(() => {
+    const initial = searchParams.get('regions');
+    return initial ? (initial.split(',').map((s) => s.trim()).filter(Boolean) as RegionGroup[]) : [];
+  });
+  const [selectedSectors, setSelectedSectors] = useState<string[]>(() => {
+    const initial = searchParams.get('sectors');
+    return initial ? initial.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  });
   const [selectedEtfs, setSelectedEtfs] = useState<string[]>(() => {
     const initial = searchParams.get('etfs');
-    return initial ? initial.split(',').filter(Boolean) : [];
+    return initial ? initial.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : [];
   });
 
   const urlEtfsParam = searchParams.get('etfs');
@@ -45,30 +92,110 @@ export function ScreenerPage() {
       setSelectedEtfs(urlEtfsParam.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
     }
   }, [urlEtfsParam]);
-  const [selectedStyles, setSelectedStyles] = useState<ValueStyleTag[]>([]);
-  const [minFScore, setMinFScore] = useState<number>(0);
-  const [maxFwdPe, setMaxFwdPe] = useState<string>('');
-  const [thesisStatus, setThesisStatus] = useState<string>('');
-  const [currency, setCurrency] = useState<'NATIVE' | 'USD'>('NATIVE');
-  const [sortBy, setSortBy] = useState<string>('marketCapUsdBillions');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [q, setQ] = useState('');
+  const [selectedStyles, setSelectedStyles] = useState<ValueStyleTag[]>(() => {
+    const initial = searchParams.get('styles');
+    return initial ? (initial.split(',').map((s) => s.trim()).filter(Boolean) as ValueStyleTag[]) : [];
+  });
+  const [minFScore, setMinFScore] = useState<number>(() => Number(searchParams.get('minFScore') ?? 0) || 0);
+  const [minOverlap, setMinOverlap] = useState<number>(() => Number(searchParams.get('minOverlap') ?? 0) || 0);
+  const [maxFwdPe, setMaxFwdPe] = useState<string>(() => searchParams.get('maxFwdPe') ?? '');
+  const [maxPb, setMaxPb] = useState<string>(() => searchParams.get('maxPb') ?? '');
+  const [minFcfYield, setMinFcfYield] = useState<string>(() => searchParams.get('minFcfYield') ?? '');
+  const [minShareholderYield, setMinShareholderYield] = useState<string>(() => searchParams.get('minShareholderYield') ?? '');
+  const [thesisStatus, setThesisStatus] = useState<string>(() => searchParams.get('thesisStatus') ?? '');
+  const [currency, setCurrency] = useState<'NATIVE' | 'USD'>(() =>
+    searchParams.get('currency') === 'USD' ? 'USD' : 'NATIVE',
+  );
+  const [sortBy, setSortBy] = useState<string>(() => searchParams.get('sortBy') ?? 'marketCapUsdBillions');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(() =>
+    searchParams.get('sortDir') === 'asc' ? 'asc' : 'desc',
+  );
+  const [q, setQ] = useState(() => searchParams.get('q') ?? '');
   const [page, setPage] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [rows, setRows] = useState<ScreenerRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [compareFigis, setCompareFigis] = useState<string[]>([]);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     setPage(0);
-  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, watchlistOnly]);
+  }, [
+    selectedCountries,
+    selectedRegions,
+    selectedSectors,
+    selectedEtfs,
+    selectedStyles,
+    minFScore,
+    minOverlap,
+    maxFwdPe,
+    maxPb,
+    minFcfYield,
+    minShareholderYield,
+    thesisStatus,
+    currency,
+    sortBy,
+    sortDir,
+    q,
+    watchlistOnly,
+  ]);
+
+  // Sync only non-default filters into the URL so links like /screener?etfs=IWVL stay clean and shareable.
+  useEffect(() => {
+    const nextUrl = new URLSearchParams();
+    if (selectedCountries.length) nextUrl.set('countries', selectedCountries.join(','));
+    if (selectedRegions.length) nextUrl.set('regions', selectedRegions.join(','));
+    if (selectedSectors.length) nextUrl.set('sectors', selectedSectors.join(','));
+    if (selectedEtfs.length) nextUrl.set('etfs', selectedEtfs.join(','));
+    if (selectedStyles.length) nextUrl.set('styles', selectedStyles.join(','));
+    if (minFScore > 0) nextUrl.set('minFScore', String(minFScore));
+    if (minOverlap > 0) nextUrl.set('minOverlap', String(minOverlap));
+    if (maxFwdPe) nextUrl.set('maxFwdPe', maxFwdPe);
+    if (maxPb) nextUrl.set('maxPb', maxPb);
+    if (minFcfYield) nextUrl.set('minFcfYield', minFcfYield);
+    if (minShareholderYield) nextUrl.set('minShareholderYield', minShareholderYield);
+    if (thesisStatus) nextUrl.set('thesisStatus', thesisStatus);
+    if (currency !== 'NATIVE') nextUrl.set('currency', currency);
+    if (sortBy !== 'marketCapUsdBillions') nextUrl.set('sortBy', sortBy);
+    if (sortDir !== 'desc') nextUrl.set('sortDir', sortDir);
+    if (q.trim()) nextUrl.set('q', q.trim());
+    if (nextUrl.toString() !== searchParams.toString()) {
+      setSearchParams(nextUrl, { replace: true });
+    }
+  }, [
+    selectedCountries,
+    selectedRegions,
+    selectedSectors,
+    selectedEtfs,
+    selectedStyles,
+    minFScore,
+    minOverlap,
+    maxFwdPe,
+    maxPb,
+    minFcfYield,
+    minShareholderYield,
+    thesisStatus,
+    currency,
+    sortBy,
+    sortDir,
+    q,
+    searchParams,
+    setSearchParams,
+  ]);
 
   useEffect(() => {
     const params = new URLSearchParams();
     if (selectedCountries.length) params.set('countries', selectedCountries.join(','));
+    if (selectedRegions.length) params.set('regions', selectedRegions.join(','));
+    if (selectedSectors.length) params.set('sectors', selectedSectors.join(','));
     if (selectedEtfs.length) params.set('etfs', selectedEtfs.join(','));
     if (selectedStyles.length) params.set('styles', selectedStyles.join(','));
     if (minFScore > 0) params.set('minFScore', String(minFScore));
+    if (minOverlap > 0) params.set('minOverlap', String(minOverlap));
     if (maxFwdPe) params.set('maxFwdPe', maxFwdPe);
+    if (maxPb) params.set('maxPb', maxPb);
+    if (minFcfYield) params.set('minFcfYield', minFcfYield);
+    if (minShareholderYield) params.set('minShareholderYield', minShareholderYield);
     if (thesisStatus) params.set('thesisStatus', thesisStatus);
     if (watchlistOnly) params.set('watchlistOnly', 'true');
     params.set('currency', currency);
@@ -86,7 +213,26 @@ export function ScreenerPage() {
         setTotalCount(data.totalCount ?? (data.rows?.length ?? 0));
       })
       .finally(() => setLoading(false));
-  }, [selectedCountries, selectedEtfs, selectedStyles, minFScore, maxFwdPe, thesisStatus, currency, sortBy, sortDir, q, page, watchlistOnly]);
+  }, [
+    selectedCountries,
+    selectedRegions,
+    selectedSectors,
+    selectedEtfs,
+    selectedStyles,
+    minFScore,
+    minOverlap,
+    maxFwdPe,
+    maxPb,
+    minFcfYield,
+    minShareholderYield,
+    thesisStatus,
+    currency,
+    sortBy,
+    sortDir,
+    q,
+    page,
+    watchlistOnly,
+  ]);
 
   const toggleItem = <T extends string>(list: T[], item: T, setter: (next: T[]) => void) => {
     setter(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -140,12 +286,48 @@ export function ScreenerPage() {
 
   const resetAll = () => {
     setSelectedCountries([]);
+    setSelectedRegions([]);
+    setSelectedSectors([]);
     setSelectedEtfs([]);
     setSelectedStyles([]);
     setMinFScore(0);
+    setMinOverlap(0);
     setMaxFwdPe('');
+    setMaxPb('');
+    setMinFcfYield('');
+    setMinShareholderYield('');
     setThesisStatus('');
     setQ('');
+    setWatchlistOnly(false);
+  };
+
+  const applyPreset = (preset: ScreenerPreset) => {
+    resetAll();
+    if (preset.apply.countries) setSelectedCountries(preset.apply.countries);
+    if (preset.apply.etfs) setSelectedEtfs(preset.apply.etfs);
+    if (preset.apply.minFScore !== undefined) setMinFScore(preset.apply.minFScore);
+    if (preset.apply.maxFwdPe !== undefined) setMaxFwdPe(preset.apply.maxFwdPe);
+    if (preset.apply.maxPb !== undefined) setMaxPb(preset.apply.maxPb);
+    if (preset.apply.minShareholderYield !== undefined) setMinShareholderYield(preset.apply.minShareholderYield);
+    if (preset.apply.minOverlap !== undefined) setMinOverlap(preset.apply.minOverlap);
+  };
+
+  const toggleCompareFigi = (figi: string) => {
+    setCompareFigis((prev) => {
+      if (prev.includes(figi)) return prev.filter((f) => f !== figi);
+      if (prev.length >= 4) return prev;
+      return [...prev, figi];
+    });
+  };
+
+  const copyFilterLink = () => {
+    try {
+      void navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // ignore
+    }
   };
 
   return (
@@ -196,6 +378,16 @@ export function ScreenerPage() {
 
           <button
             type="button"
+            onClick={copyFilterLink}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-secondary)' }}
+          >
+            {copiedLink ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--positive)' }} /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedLink ? t('compare.copied') : t('screener.copyLink')}
+          </button>
+
+          <button
+            type="button"
             onClick={resetAll}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-secondary)' }}
@@ -221,6 +413,29 @@ export function ScreenerPage() {
         className="rounded-xl border p-4 space-y-4"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
       >
+        {/* One-Click Common Value Presets */}
+        <div className="flex flex-wrap items-center gap-2 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider mr-1" style={{ color: 'var(--ink-muted)' }}>
+            <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+            {t('screener.presets')}:
+          </span>
+          {VALUE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applyPreset(preset)}
+              className="px-2.5 py-1 rounded-full border text-xs font-semibold cursor-pointer transition-colors hover:opacity-85"
+              style={{
+                background: 'var(--bg-surface-subtle)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--ink-primary)',
+              }}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
@@ -290,6 +505,125 @@ export function ScreenerPage() {
               <option value="watch_caution">{t('thesis.watch_caution')}</option>
               <option value="value_trap_risk">{t('thesis.value_trap_risk')}</option>
             </select>
+          </div>
+        </div>
+
+        {/* Extended Quantitative Filters */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.maxPb')}
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              value={maxPb}
+              onChange={(e) => setMaxPb(e.target.value)}
+              placeholder="e.g., 1.5"
+              className="w-full px-3 py-2 rounded-lg border text-sm font-mono-num outline-none"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.minFcfYield')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              value={minFcfYield}
+              onChange={(e) => setMinFcfYield(e.target.value)}
+              placeholder="e.g., 5.0"
+              className="w-full px-3 py-2 rounded-lg border text-sm font-mono-num outline-none"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.minShYield')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              value={minShareholderYield}
+              onChange={(e) => setMinShareholderYield(e.target.value)}
+              placeholder="e.g., 6.0"
+              className="w-full px-3 py-2 rounded-lg border text-sm font-mono-num outline-none"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.minOverlap')}
+            </label>
+            <div className="flex gap-1.5">
+              {[0, 2, 3, 4].map((cnt) => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => setMinOverlap(cnt)}
+                  className="flex-1 py-2 rounded-lg border text-xs font-mono-num font-semibold cursor-pointer"
+                  style={{
+                    background: minOverlap === cnt ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: minOverlap === cnt ? 'var(--accent-blue-border)' : 'var(--border-subtle)',
+                    color: minOverlap === cnt ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {cnt === 0 ? t('common.all') : `≥ ${cnt}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-6 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.regions')}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {REGIONS.map((reg) => (
+                <button
+                  key={reg}
+                  type="button"
+                  onClick={() => toggleItem(selectedRegions, reg, setSelectedRegions)}
+                  className="px-2.5 py-1 rounded-md border text-xs font-medium cursor-pointer"
+                  style={{
+                    background: selectedRegions.includes(reg) ? 'var(--positive-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: selectedRegions.includes(reg) ? 'var(--positive)' : 'var(--border-subtle)',
+                    color: selectedRegions.includes(reg) ? 'var(--positive-ink)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {reg}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+              {t('screener.sectors')}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {GICS_SECTORS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => toggleItem(selectedSectors, sec, setSelectedSectors)}
+                  className="px-2.5 py-1 rounded-md border text-xs font-medium cursor-pointer"
+                  style={{
+                    background: selectedSectors.includes(sec) ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',
+                    borderColor: selectedSectors.includes(sec) ? 'var(--accent-blue-border)' : 'var(--border-subtle)',
+                    color: selectedSectors.includes(sec) ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {sec}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -455,6 +789,14 @@ export function ScreenerPage() {
                   >
                     <td className="py-3 px-4">
                       <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={compareFigis.includes(row.shareClassFigi)}
+                          disabled={!compareFigis.includes(row.shareClassFigi) && compareFigis.length >= 4}
+                          onChange={() => toggleCompareFigi(row.shareClassFigi)}
+                          aria-label={`Select ${row.name} for comparison`}
+                          className="mt-1.5 rounded cursor-pointer accent-blue-600"
+                        />
                         <button
                           type="button"
                           onClick={() => void toggleWatchlist(row.shareClassFigi)}
@@ -545,6 +887,46 @@ export function ScreenerPage() {
           </table>
         </div>
       </section>
+
+      {/* Floating Compare Action Bar */}
+      {compareFigis.length > 0 && (
+        <div
+          className="sticky bottom-4 z-30 rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--accent-blue-border)',
+            boxShadow: '0 10px 30px rgba(15, 23, 42, 0.18)',
+          }}
+        >
+          <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--ink-primary)' }}>
+            <GitCompareArrows className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+            <span>
+              {compareFigis.length} / 4 selected for Side-by-Side Comparison
+              {compareFigis.length < 2 ? ' (select at least 2)' : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCompareFigis([])}
+              className="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
+              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-secondary)' }}
+            >
+              Clear
+            </button>
+            {compareFigis.length >= 2 && (
+              <Link
+                to={`/compare?figis=${encodeURIComponent(compareFigis.join(','))}`}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white"
+                style={{ background: 'var(--accent-blue)' }}
+              >
+                <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
+                {t('screener.compareSelected')} ({compareFigis.length})
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

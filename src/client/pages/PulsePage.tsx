@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ExternalLink, Filter, Globe2, TrendingUp, FileText } from 'lucide-react';
+import { ExternalLink, Filter, Globe2, TrendingUp, TrendingDown, FileText, ArrowRightLeft } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { ValueTreemap } from '@/client/components/charts/ValueTreemap';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
+import { formatMultiple, formatPct } from '@/shared/currency';
 import type { ExchangeSessionStatus } from '@/shared/timezone';
 import type { CatalystType, DailyBriefing, NewsEventCluster, RegulatoryFiling } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
@@ -14,7 +15,13 @@ interface PulseResponse {
   treemapSecurities: ScreenerRow[];
   catalystWire: NewsEventCluster[];
   recentFilings: RegulatoryFiling[];
+  fx?: {
+    asOfDate: string;
+    rates: Record<string, number>;
+  };
 }
+
+const FX_DISPLAY_CURRENCIES = ['EUR', 'JPY', 'GBP', 'CHF', 'CAD', 'AUD', 'SEK', 'HKD'];
 
 const CATALYST_FILTERS: Array<{ id: 'all' | CatalystType; label: string }> = [
   { id: 'all', label: 'All Signals' },
@@ -51,6 +58,16 @@ export function PulsePage() {
     catalystFilter === 'all'
       ? data.catalystWire
       : data.catalystWire.filter((n) => n.catalystType === catalystFilter);
+
+  const topGainers = [...data.treemapSecurities].sort((a, b) => b.dayChangePct - a.dayChangePct).slice(0, 4);
+  const topDecliners = [...data.treemapSecurities].sort((a, b) => a.dayChangePct - b.dayChangePct).slice(0, 4);
+  const topYielders = [...data.treemapSecurities]
+    .sort((a, b) => b.shareholderYieldPct - a.shareholderYieldPct)
+    .slice(0, 4);
+  const deepQuality = [...data.treemapSecurities]
+    .filter((s) => s.piotroskiFScore >= 7 && s.fwdPe > 0)
+    .sort((a, b) => a.fwdPe - b.fwdPe)
+    .slice(0, 4);
 
   return (
     <div className="space-y-6">
@@ -96,6 +113,38 @@ export function PulsePage() {
           })}
         </div>
       </section>
+
+      {/* ECB FX Reference Rates Strip */}
+      {data.fx && (
+        <section
+          className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+        >
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+            <ArrowRightLeft className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+            <span>{t('pulse.fxStrip')}</span>
+            <span className="font-mono-num font-normal text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              ({data.fx.asOfDate})
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num">
+            {FX_DISPLAY_CURRENCIES.map((ccy) => {
+              const rate = data.fx?.rates[ccy];
+              if (!rate) return null;
+              return (
+                <span
+                  key={ccy}
+                  className="px-2 py-1 rounded border"
+                  style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-primary)' }}
+                >
+                  <span style={{ color: 'var(--ink-muted)' }}>USD/{ccy} </span>
+                  <strong>{rate >= 50 ? rate.toFixed(1) : rate.toFixed(3)}</strong>
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Main Grid: Treemap (left) + Daily Gemini 4 Rotation Brief (right) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -151,6 +200,84 @@ export function PulsePage() {
           </ul>
         </aside>
       </div>
+
+      {/* Market Movers & Value Leaders */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+          {t('pulse.moversTitle')}
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          {[
+            {
+              title: '1D Top Gainers',
+              icon: TrendingUp,
+              accent: 'var(--positive)',
+              items: topGainers,
+              metric: (s: ScreenerRow) => formatPct(s.dayChangePct),
+              metricColor: 'var(--positive)',
+            },
+            {
+              title: '1D Decliners',
+              icon: TrendingDown,
+              accent: 'var(--negative)',
+              items: topDecliners,
+              metric: (s: ScreenerRow) => formatPct(s.dayChangePct),
+              metricColor: 'var(--negative)',
+            },
+            {
+              title: 'Highest Shareholder Yield',
+              icon: TrendingUp,
+              accent: 'var(--accent-blue)',
+              items: topYielders,
+              metric: (s: ScreenerRow) => `${s.shareholderYieldPct.toFixed(2)}%`,
+              metricColor: 'var(--positive)',
+            },
+            {
+              title: 'Deepest Value (F-Score ≥ 7)',
+              icon: TrendingUp,
+              accent: 'var(--accent-ai)',
+              items: deepQuality,
+              metric: (s: ScreenerRow) => `${formatMultiple(s.fwdPe)} · F${s.piotroskiFScore}`,
+              metricColor: 'var(--accent-blue)',
+            },
+          ].map((card) => {
+            const Icon = card.icon;
+            return (
+              <div
+                key={card.title}
+                className="rounded-xl border p-4 space-y-2.5"
+                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+                  <Icon className="w-3.5 h-3.5" style={{ color: card.accent }} aria-hidden="true" />
+                  <span>{card.title}</span>
+                </div>
+                <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {card.items.map((s) => (
+                    <Link
+                      key={s.shareClassFigi}
+                      to={`/stocks/${s.shareClassFigi}`}
+                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs hover:opacity-85"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono-num font-bold mr-1.5" style={{ color: 'var(--accent-blue)' }}>
+                          {s.primaryListing.localTicker}
+                        </span>
+                        <span className="truncate" style={{ color: 'var(--ink-primary)' }}>
+                          {s.name}
+                        </span>
+                      </div>
+                      <span className="font-mono-num font-bold shrink-0" style={{ color: card.metricColor }}>
+                        {card.metric(s)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Bottom Row: High-Signal Catalyst Wire + Primary Filings */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

@@ -41,7 +41,7 @@ export interface RebalancingDiffRecord {
  */
 export const ISHARES_PUBLIC_CSV_SOURCES: Record<string, string> = {
   IWVL: 'https://www.ishares.com/uk/individual/en/products/270048/ishares-msci-world-value-factor-ucits-etf/1506575576011.ajax?fileType=csv&fileName=IWVL_holdings&dataType=fund',
-  EFV: 'https://www.ishares.com/us/products/239628/ishares-msci-eafe-value-etf/1467271812596.ajax?fileType=csv&fileName=EFV_holdings&dataType=fund',
+  EFV: 'https://www.ishares.com/us/products/239639/ishares-msci-eafe-value-etf/1467271812596.ajax?fileType=csv&fileName=EFV_holdings&dataType=fund',
   VLUE: 'https://www.ishares.com/us/products/251616/ishares-msci-usa-value-factor-etf/1467271812596.ajax?fileType=csv&fileName=VLUE_holdings&dataType=fund',
 };
 
@@ -207,7 +207,7 @@ export function parseAndFilterEtfHoldingsCsv(
 export async function fetchEtfHoldingsCsv(
   url: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = 6000,
+  timeoutMs = 15_000,
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -222,7 +222,12 @@ export async function fetchEtfHoldingsCsv(
     if (!res.ok) {
       throw new Error(`ETF holdings CSV HTTP ${res.status}`);
     }
-    return await res.text();
+    const text = await res.text();
+    const head = text.trimStart().slice(0, 64).toLowerCase();
+    if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+      throw new Error('ETF holdings endpoint returned HTML interstitial/WAF page instead of CSV');
+    }
+    return text;
   } finally {
     clearTimeout(timer);
   }

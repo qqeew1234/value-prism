@@ -4,11 +4,13 @@ import tailwindcss from '@tailwindcss/vite';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import path from 'node:path';
 
+const remoteApiTarget = process.env.VITE_API_PROXY_TARGET?.trim();
+
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    cloudflare(),
+    ...(remoteApiTarget ? [] : [cloudflare()]),
   ],
   resolve: {
     alias: {
@@ -36,5 +38,16 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    ...(remoteApiTarget
+      ? {
+          proxy: {
+            '/api': {
+              target: remoteApiTarget,
+              changeOrigin: true,
+              secure: true,
+            },
+          },
+        }
+      : {}),
   },
 });

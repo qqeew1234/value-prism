@@ -1,10 +1,15 @@
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import {
+  computeFactorPercentiles,
+  computePairwiseEtfOverlap,
+  computePortfolioXRay,
+} from '@/shared/analytics';
 import { getAllExchangeSessionStatuses } from '@/shared/timezone';
 import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/shared/compliance';
 import { buildSecurityHeaders } from '@/shared/securityHeaders';
-import type { ThesisStatus, ValueStyleTag } from '@/shared/types';
+import type { RegionGroup, ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
 import { createCacheStore, InMemoryCacheStore, type CacheStore } from './lib/cache';
 import { logStructured } from './lib/logger';
@@ -20,7 +25,12 @@ import {
   type SessionUser,
 } from './lib/auth';
 import { fetchEcbFxRates } from './services/fx/frankfurter';
-import { createMarketDataProvider } from './services/market-data';
+import {
+  createMarketDataProvider,
+  DEFAULT_TWELVE_DATA_DAILY_CAP,
+  DEFAULT_TWELVE_DATA_MINUTE_CAP,
+  readMarketDataQuota,
+} from './services/market-data';
 import { createGeminiClients, getGeminiMode, isGeminiEnabled } from './services/gemini/client';
 import { readGroundingQuota, streamCopilotResponse } from './services/gemini/copilot';
 import { analyzeValueTrap } from './services/gemini/valueTrapAnalyst';
@@ -32,12 +42,15 @@ export interface Env {
   GEMINI_ENABLED?: string;
   GEMINI_API_KEY?: string;
   TWELVE_DATA_API_KEY?: string;
+  TWELVE_DATA_DAILY_CAP?: string;
+  TWELVE_DATA_MINUTE_CAP?: string;
   EODHD_API_KEY?: string;
   ALLOW_EODHD_ENTERPRISE?: string;
   MARKETAUX_API_KEY?: string;
   OPENFIGI_API_KEY?: string;
   SEC_EDGAR_USER_AGENT?: string;
   EDINET_API_KEY?: string;
+  ENABLE_LIVE_ETF_CSV?: string;
   GROUNDING_MONTHLY_CAP?: string;
   GROUNDING_DAILY_CAP?: string;
   SYNC_ADMIN_TOKEN?: string;
@@ -68,7 +81,21 @@ const SyncJobBodySchema = z.object({
     )
     .optional(),
   maxReportsRefresh: z.number().int().min(1).max(10).default(3),
-  enableLiveEtfCsvFetch: z.boolean().default(false),
+  maxQuoteCredits: z.number().int().min(1).max(20).default(7),
+  enableLiveEtfCsvFetch: z.boolean().optional(),
+  updateExistingOnly: z.boolean().default(true),
+});
+
+const IngestHoldingsBodySchema = z.object({
+  holdingsCsvByEtf: z
+    .record(
+      z.enum(['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV']),
+      z.string().min(20).max(6_000_000),
+    )
+    .refine((obj) => Object.keys(obj).length > 0, {
+      message: 'At least one ETF CSV payload is required',
+    }),
+  updateExistingOnly: z.boolean().default(true),
 });
 
 async function verifySyncTokenConstantTime(provided: string | undefined, expected: string): Promise<boolean> {
@@ -136,8 +163,11 @@ function resolveRequestedTier(
 
 const ScreenerParamsSchema = z.object({
   countries: z.string().optional(),
+  sectors: z.string().optional(),
+  regions: z.string().optional(),
   etfs: z.string().optional(),
   styles: z.string().optional(),
+  minOverlap: z.coerce.number().int().min(1).max(7).optional(),
   minFScore: z.coerce.number().int().min(0).max(9).optional(),
   maxFwdPe: z.coerce.number().positive().optional(),
   maxPb: z.coerce.number().positive().optional(),
@@ -172,6 +202,24 @@ const SearchParamsSchema = z.object({
 
 const BarsParamsSchema = z.object({
   listingId: z.string().optional(),
+  range: z.enum(['1M', '3M', '6M', '1Y']).default('6M'),
+  benchmarkEtf: z.string().max(10).optional(),
+});
+
+const PortfolioXRayBodySchema = z.object({
+  allocations: z
+    .array(
+      z.object({
+        ticker: z.string().min(1).max(10),
+        weightPct: z.number().min(0).max(100),
+      }),
+    )
+    .min(1)
+    .max(7),
+});
+
+const CompareParamsSchema = z.object({
+  figis: z.string().min(1),
   range: z.enum(['1M', '3M', '6M', '1Y']).default('6M'),
 });
 
@@ -208,7 +256,13 @@ const HTTP_CACHE_TTL_SECONDS = 60;
  * /api/stocks/:figi/bars (market-data fan-out), and all non-GET mutations/forensic audits.
  */
 function isCacheableReadPath(path: string): boolean {
-  if (path === '/api/pulse' || path === '/api/etfs' || path === '/api/wire' || path === '/api/search') {
+  if (
+    path === '/api/pulse' ||
+    path === '/api/etfs' ||
+    path === '/api/wire' ||
+    path === '/api/search' ||
+    path === '/api/compare'
+  ) {
     return true;
   }
   if (path.startsWith('/api/etfs/')) return true;
@@ -295,7 +349,12 @@ export function createApp() {
     const provider = createMarketDataProvider(c.env ?? {}, cache);
     const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
     const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-    const groundingQuota = await readGroundingQuota(cache, monthlyCap, dailyCap);
+    const tdDailyCap = Number(c.env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
+    const tdMinCap = Number(c.env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const [groundingQuota, marketDataQuota] = await Promise.all([
+      readGroundingQuota(cache, monthlyCap, dailyCap),
+      readMarketDataQuota(cache, tdDailyCap, tdMinCap),
+    ]);
 
     return c.json({
       service: 'value-prism',
@@ -307,6 +366,7 @@ export function createApp() {
       storage: c.env?.DB ? 'cloudflare-d1' : 'in-memory-seed',
       cache: c.env?.VALUE_PRISM_KV ? 'cloudflare-kv' : 'in-memory',
       marketDataProvider: provider.providerName,
+      marketDataQuota,
       geminiEnabled: isGeminiEnabled(c.env),
       geminiMode: getGeminiMode(c.env),
       universeAudit: audit,
@@ -405,6 +465,101 @@ export function createApp() {
     });
   });
 
+  app.get('/api/etfs/overlap', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [etfs, holdings, securities, listings] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getAllHoldings(),
+      repo.getAllSecurities(),
+      repo.getAllListings(),
+    ]);
+    const primaryTickerBySecId = new Map<string, string>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryTickerBySecId.has(l.securityId)) {
+        primaryTickerBySecId.set(l.securityId, l.localTicker);
+      }
+    }
+    const overlap = computePairwiseEtfOverlap(etfs, holdings, securities, primaryTickerBySecId);
+    return c.json({
+      ...overlap,
+      universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+    });
+  });
+
+  app.post('/api/etfs/xray', async (c) => {
+    const raw = await c.req.json().catch(() => ({}));
+    const parsed = PortfolioXRayBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid Portfolio X-Ray allocations', issues: parsed.error.issues }, 400);
+    }
+    const positiveSum = parsed.data.allocations.reduce((acc, a) => acc + (a.weightPct > 0 ? a.weightPct : 0), 0);
+    if (positiveSum <= 0) {
+      return c.json({ error: 'At least one ETF must have a positive allocation weight' }, 400);
+    }
+
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const [etfs, holdings, securities, listings] = await Promise.all([
+      repo.getAnchorEtfs(),
+      repo.getAllHoldings(),
+      repo.getAllSecurities(),
+      repo.getAllListings(),
+    ]);
+    const primaryTickerBySecId = new Map<string, string>();
+    for (const l of listings) {
+      if (l.isPrimary || !primaryTickerBySecId.has(l.securityId)) {
+        primaryTickerBySecId.set(l.securityId, l.localTicker);
+      }
+    }
+    const result = computePortfolioXRay(
+      parsed.data.allocations,
+      etfs,
+      holdings,
+      securities,
+      primaryTickerBySecId,
+    );
+    if (result.normalizedAllocations.length === 0) {
+      return c.json({ error: 'No recognized Anchor ETF tickers in allocations' }, 400);
+    }
+    return c.json({
+      ...result,
+      compliance: {
+        disclaimer: PUBLISHER_EXCLUSION_DISCLAIMER,
+        universeNotice: UNIVERSE_ATTRIBUTION_NOTICE,
+      },
+    });
+  });
+
+  app.get('/api/compare', async (c) => {
+    const parsed = CompareParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid compare query parameters', issues: parsed.error.issues }, 400);
+    }
+    const figis = Array.from(
+      new Set(
+        parsed.data.figis
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (figis.length < 2 || figis.length > 4) {
+      return c.json({ error: 'Provide between 2 and 4 unique security FIGIs to compare' }, 400);
+    }
+
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const items = await repo.getCompareBundle(figis, parsed.data.range);
+    if (items.length < 2) {
+      return c.json({ error: 'At least 2 valid developed-market securities are required' }, 404);
+    }
+    return c.json({
+      range: parsed.data.range,
+      items,
+      compliance: {
+        disclaimer: PUBLISHER_EXCLUSION_DISCLAIMER,
+      },
+    });
+  });
+
   app.get('/api/etfs/:ticker', async (c) => {
     const ticker = c.req.param('ticker').trim().toUpperCase();
     const repo = new ValuePrismRepository(c.env?.DB);
@@ -500,12 +655,31 @@ export function createApp() {
       return c.json({ error: 'Invalid search parameters', issues: parsed.error.issues }, 400);
     }
     const repo = new ValuePrismRepository(c.env?.DB);
-    const hits = await repo.searchSecurities(parsed.data.q, parsed.data.limit);
+    const [hits, etfs] = await Promise.all([
+      repo.searchSecurities(parsed.data.q, parsed.data.limit),
+      repo.getAnchorEtfs(),
+    ]);
+    const needle = parsed.data.q.trim().toLowerCase();
+    const etfHits = (
+      needle
+        ? etfs.filter((e) =>
+            `${e.ticker} ${e.name} ${e.issuer} ${e.indexName} ${e.regionScope}`.toLowerCase().includes(needle),
+          )
+        : etfs.slice(0, 3)
+    ).map((e) => ({
+      ticker: e.ticker,
+      name: e.name,
+      issuer: e.issuer,
+      strategyType: e.strategyType,
+      weightedPe: e.weightedPe,
+    }));
+
     return c.json({
       query: parsed.data.q,
       count: hits.length,
       engine: c.env?.DB ? 'd1-fts5' : 'in-memory',
       hits,
+      etfHits,
     });
   });
 
@@ -624,8 +798,13 @@ export function createApp() {
     const { rows: pagedRows, totalCount } = await repo.queryScreenerSql(
       {
         countries: p.countries ? p.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
+        sectors: p.sectors ? p.sectors.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+        regions: p.regions
+          ? (p.regions.split(',').map((s) => s.trim()).filter(Boolean) as RegionGroup[])
+          : undefined,
         etfs: p.etfs ? p.etfs.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean) : undefined,
         styles: p.styles ? (p.styles.split(',').map((s) => s.trim()).filter(Boolean) as ValueStyleTag[]) : undefined,
+        minOverlap: p.minOverlap,
         minFScore: p.minFScore,
         maxFwdPe: p.maxFwdPe,
         maxPb: p.maxPb,
@@ -664,7 +843,7 @@ export function createApp() {
       return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
     }
 
-    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, securities] = await Promise.all([
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, securities, allUniverse] = await Promise.all([
       repo.getListingsForSecurity(security.id),
       repo.getHoldingsForSecurity(security.id),
       repo.getValueTrapReport(security.id),
@@ -672,6 +851,7 @@ export function createApp() {
       repo.getFilings(security.id),
       fetchEcbFxRates(cache),
       repo.getSecuritiesBySector(security.gicsSector),
+      repo.getAllSecurities(),
     ]);
     const peerIds = securities.map((p) => p.id);
     const [listings, reports] = await Promise.all([
@@ -715,12 +895,15 @@ export function createApp() {
     const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
     const groundingQuota = await readGroundingQuota(cache, monthlyCap, dailyCap);
 
+    const factorPercentiles = computeFactorPercentiles(security, securities, allUniverse);
+
     return c.json({
       security,
       listings: secListings,
       etfHoldings: secHoldings,
       valueTrapReport,
       sectorMedians,
+      factorPercentiles,
       peers: sectorPeers,
       news: secNews,
       filings: secFilings,
@@ -736,7 +919,12 @@ export function createApp() {
       return c.json({ error: 'Invalid bars query parameters', issues: parsed.error.issues }, 400);
     }
     const repo = new ValuePrismRepository(c.env?.DB);
-    const result = await repo.getBarsAndMarkers(figi, parsed.data.listingId, parsed.data.range);
+    const result = await repo.getBarsAndMarkers(
+      figi,
+      parsed.data.listingId,
+      parsed.data.range,
+      parsed.data.benchmarkEtf,
+    );
     if (!result) {
       return c.json({ error: `Bars not found for ${figi}` }, 404);
     }
@@ -904,14 +1092,20 @@ export function createApp() {
     const latestCachedRaw = await cache.get('sync:latest');
     const latestCached = latestCachedRaw ? JSON.parse(latestCachedRaw) : null;
     const provider = createMarketDataProvider(c.env ?? {}, cache);
+    const tdDailyCap = Number(c.env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
+    const tdMinCap = Number(c.env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
 
     return c.json({
       cronSchedule: '0 6 * * 1-5',
       stages: ALL_SYNC_STAGES,
       tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
       geminiEnabled: isGeminiEnabled(c.env),
+      marketDataQuota,
       adapters: {
-        etfHoldings: 'ishares-csv-fts5',
+        etfHoldings: c.env?.SEC_EDGAR_USER_AGENT?.includes('@')
+          ? 'sec-nport-live + actions-csv-ingest'
+          : 'actions-csv-ingest',
         fx: 'frankfurter-ecb-live',
         marketData: provider.providerName,
         news: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
@@ -954,7 +1148,54 @@ export function createApp() {
       triggerSource: 'manual_api',
       stages: parsed.data.stages,
       maxReportsRefresh: parsed.data.maxReportsRefresh,
+      maxQuoteCredits: parsed.data.maxQuoteCredits,
       enableLiveEtfCsvFetch: parsed.data.enableLiveEtfCsvFetch,
+      updateExistingOnly: parsed.data.updateExistingOnly,
+    });
+
+    return c.json(result);
+  });
+
+  app.post('/api/jobs/ingest-holdings', async (c) => {
+    const expectedToken = c.env?.SYNC_ADMIN_TOKEN?.trim();
+    if (!expectedToken) {
+      if (isProductionEnvironment(c.env)) {
+        return c.json(
+          { error: 'SYNC_ADMIN_TOKEN must be configured in production before holdings ingestion can be triggered.', code: 'SYNC_TOKEN_REQUIRED' },
+          503,
+        );
+      }
+    } else {
+      const provided = c.req.header('x-sync-token');
+      const valid = await verifySyncTokenConstantTime(provided, expectedToken);
+      if (!valid) {
+        return c.json({ error: 'Unauthorized holdings ingestion trigger' }, 401);
+      }
+    }
+
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = IngestHoldingsBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid holdings CSV payload', issues: parsed.error.issues }, 400);
+    }
+
+    for (const [ticker, csv] of Object.entries(parsed.data.holdingsCsvByEtf)) {
+      const head = csv.trimStart().slice(0, 64).toLowerCase();
+      if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+        return c.json(
+          { error: `Payload for ${ticker} is HTML instead of CSV`, code: 'INVALID_CSV_HTML' },
+          422,
+        );
+      }
+    }
+
+    const result = await runDailyUniverseSync({
+      env: c.env ?? {},
+      triggerSource: 'manual_api',
+      stages: ['etf_holdings'],
+      syntheticHoldingsCsvByEtf: parsed.data.holdingsCsvByEtf,
+      enableLiveEtfCsvFetch: false,
+      updateExistingOnly: parsed.data.updateExistingOnly,
     });
 
     return c.json(result);
@@ -972,6 +1213,8 @@ export default {
       runDailyUniverseSync({
         env,
         triggerSource: 'cron',
+        enableLiveEtfCsvFetch: env.ENABLE_LIVE_ETF_CSV === 'true',
+        updateExistingOnly: true,
       }),
     );
   },

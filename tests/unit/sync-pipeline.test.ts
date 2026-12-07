@@ -148,4 +148,126 @@ describe('6-Stage Daily Batch Sync Orchestrator', () => {
     expect(record.stepSummary.find((s) => s.stage === 'fx_ecb')?.status).toBe('ok');
     expect(record.briefingsUpdated).toBe(1);
   });
+
+  it('runs credit-safe chunked Twelve Data sync with cursor advancement', async () => {
+    const cache = new InMemoryCacheStore();
+    const tdFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          status: 'ok',
+          meta: { currency: 'USD' },
+          values: [
+            { datetime: '2026-12-04', open: '100.0', high: '102.0', low: '99.5', close: '101.50', volume: '1000000' },
+            { datetime: '2026-12-03', open: '99.0', high: '100.5', low: '98.5', close: '100.00', volume: '900000' },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const first = await runDailyUniverseSync({
+      env: { TWELVE_DATA_API_KEY: 'td-test-key', TWELVE_DATA_DAILY_CAP: '700', TWELVE_DATA_MINUTE_CAP: '7' },
+      triggerSource: 'manual_api',
+      stages: ['quotes'],
+      maxQuoteCredits: 3,
+      fetchImpl: tdFetch as unknown as typeof fetch,
+      cacheOverride: cache,
+    });
+
+    expect(first.status).toBe('completed');
+    expect(first.quotesUpdated).toBe(3);
+    expect(tdFetch).toHaveBeenCalledTimes(3);
+    expect(await cache.get('sync:twelvedata:cursor')).toBe('3');
+  });
+
+  it('skips unindexed securities in Option 2 (updateExistingOnly=true) while updating existing universe weights', async () => {
+    const csv = [
+      'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',
+      'INGA,"ING GROEP NV",Financials,Equity,"85,000,000.00",1.95,"5,500,000",15.42,"Netherlands","Euronext Amsterdam",EUR,NL0011821202',
+      'NEWUS,"UNINDEXED US CORP",Industrials,Equity,"10,000,000.00",0.25,"100,000",100.00,"United States","NYSE",USD,US9999999999',
+    ].join('\n');
+
+    const record = await runDailyUniverseSync({
+      env: {},
+      triggerSource: 'manual_api',
+      stages: ['etf_holdings'],
+      syntheticHoldingsCsvByEtf: { IWVL: csv },
+      updateExistingOnly: true,
+      cacheOverride: new InMemoryCacheStore(),
+    });
+
+    expect(record.status).toBe('completed');
+    expect(record.stepSummary[0].count).toBe(1);
+    expect(record.stepSummary[0].detail).toContain('1 unindexed skipped in existing-only mode');
+  });
+
+  it('ingests US Anchor ETF holdings via SEC EDGAR Form N-PORT and matches by ISIN + normalized issuer name', async () => {
+    const nportXml = `
+      <edgarSubmission>
+        <formData>
+          <genInfo><repPdDate>2026-09-30</repPdDate></genInfo>
+          <invstOrSecs>
+            <invstOrSec>
+              <name>JPMorgan Chase &amp; Co.</name>
+              <identifiers><isin value="US46625H1005"/></identifiers>
+              <balance>1200000</balance>
+              <curCd>USD</curCd>
+              <valUSD>285000000</valUSD>
+              <pctVal>3.85</pctVal>
+              <assetCat>EC</assetCat>
+              <invCountry>US</invCountry>
+            </invstOrSec>
+            <invstOrSec>
+              <name>TOYOTA MOTOR CORP</name>
+              <balance>900000</balance>
+              <curCd>JPY</curCd>
+              <valUSD>150000000</valUSD>
+              <pctVal>2.10</pctVal>
+              <assetCat>EC</assetCat>
+              <invCountry>JP</invCountry>
+            </invstOrSec>
+          </invstOrSecs>
+        </formData>
+      </edgarSubmission>
+    `;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('efts.sec.gov')) {
+        return new Response(
+          JSON.stringify({
+            hits: {
+              hits: [
+                {
+                  _id: '0000036405-26-000660:primary_doc.xml',
+                  _source: { adsh: '0000036405-26-000660', file_date: '2026-11-27', ciks: ['0000036405'] },
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('sec.gov/Archives/edgar/data')) {
+        return new Response(nportXml, { status: 200 });
+      }
+      return new Response('<!DOCTYPE html><html></html>', { status: 200 });
+    });
+
+    const record = await runDailyUniverseSync({
+      env: {
+        SEC_EDGAR_USER_AGENT: 'ValuePrism/1.0 (test@valueprism.app)',
+        ENABLE_LIVE_ETF_CSV: 'true',
+      },
+      triggerSource: 'manual_api',
+      stages: ['etf_holdings'],
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      cacheOverride: new InMemoryCacheStore(),
+    });
+
+    expect(record.status).toBe('completed');
+    expect(record.stepSummary[0].status).toBe('ok');
+    expect(record.stepSummary[0].count).toBeGreaterThanOrEqual(2);
+    expect(record.stepSummary[0].detail).toContain('SEC N-PORT');
+  });
 });

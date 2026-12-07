@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
+  GitCompareArrows,
   Layers,
   Newspaper,
   Search,
@@ -23,7 +24,7 @@ import {
   UNIVERSE_ATTRIBUTION_NOTICE,
 } from '@/shared/compliance';
 import { formatPct } from '@/shared/currency';
-import type { AnchorEtf } from '@/shared/types';
+import type { AnchorEtf, SearchEtfHit } from '@/shared/types';
 
 interface QuickSearchRow {
   shareClassFigi: string;
@@ -44,6 +45,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRows, setSearchRows] = useState<QuickSearchRow[]>([]);
+  const [searchEtfHits, setSearchEtfHits] = useState<SearchEtfHit[]>([]);
+  const [activeSearchIdx, setActiveSearchIdx] = useState(0);
 
   useEffect(() => {
     fetch('/api/pulse')
@@ -58,8 +61,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (!searchOpen) return;
     const timer = setTimeout(() => {
       fetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`)
-        .then((r) => r.json() as Promise<{ hits?: QuickSearchRow[] }>)
-        .then((data) => setSearchRows(data.hits ?? []))
+        .then((r) => r.json() as Promise<{ hits?: QuickSearchRow[]; etfHits?: SearchEtfHit[] }>)
+        .then((data) => {
+          setSearchRows(data.hits ?? []);
+          setSearchEtfHits(data.etfHits ?? []);
+          setActiveSearchIdx(0);
+        })
         .catch(() => {});
     }, 120);
     return () => clearTimeout(timer);
@@ -79,10 +86,28 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const filteredSearch = searchRows;
+  const totalSearchItems = searchEtfHits.length + filteredSearch.length;
+
+  const navigateSearchItem = (index: number) => {
+    if (index < searchEtfHits.length) {
+      const etfHit = searchEtfHits[index];
+      if (!etfHit) return;
+      setSearchOpen(false);
+      setSearchQuery('');
+      navigate(`/etfs/${etfHit.ticker}`);
+      return;
+    }
+    const secHit = filteredSearch[index - searchEtfHits.length];
+    if (!secHit) return;
+    setSearchOpen(false);
+    setSearchQuery('');
+    navigate(`/stocks/${secHit.shareClassFigi}`);
+  };
 
   const navItems = [
     { to: '/', label: t('nav.pulse'), icon: Activity, end: true },
     { to: '/screener', label: t('nav.screener'), icon: SlidersHorizontal, end: false },
+    { to: '/compare', label: t('nav.compare'), icon: GitCompareArrows, end: false },
     { to: '/etfs', label: t('nav.etfs'), icon: Layers, end: false },
     { to: '/wire', label: t('nav.wire'), icon: Newspaper, end: false },
   ];
@@ -344,6 +369,18 @@ export function AppShell({ children }: { children: ReactNode }) {
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' && totalSearchItems > 0) {
+                    e.preventDefault();
+                    setActiveSearchIdx((idx) => (idx + 1) % totalSearchItems);
+                  } else if (e.key === 'ArrowUp' && totalSearchItems > 0) {
+                    e.preventDefault();
+                    setActiveSearchIdx((idx) => (idx - 1 + totalSearchItems) % totalSearchItems);
+                  } else if (e.key === 'Enter' && totalSearchItems > 0) {
+                    e.preventDefault();
+                    navigateSearchItem(activeSearchIdx);
+                  }
+                }}
                 placeholder={t('nav.search')}
                 className="flex-1 bg-transparent text-sm outline-none"
                 style={{ color: 'var(--ink-primary)' }}
@@ -358,36 +395,76 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="max-h-80 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {filteredSearch.map((row) => (
-                <button
-                  key={row.shareClassFigi}
-                  type="button"
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setSearchQuery('');
-                    navigate(`/stocks/${row.shareClassFigi}`);
-                  }}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left cursor-pointer hover:opacity-90 transition-colors"
-                  style={{ background: 'var(--bg-surface)' }}
-                >
-                  <div>
-                    <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                      <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
-                        {row.primaryTicker}
-                      </span>
-                      {row.name}
-                    </div>
-                    <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                      {row.countryCode} · {row.primaryMic} · {row.gicsSector}
-                    </div>
+            <div className="max-h-96 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {searchEtfHits.length > 0 && (
+                <div>
+                  <div
+                    className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider"
+                    style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-muted)' }}
+                  >
+                    Anchor ETFs
                   </div>
-                  <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
-                    {row.shareClassFigi}
-                  </span>
-                </button>
-              ))}
-              {filteredSearch.length === 0 && (
+                  {searchEtfHits.map((etfHit, idx) => (
+                    <button
+                      key={etfHit.ticker}
+                      type="button"
+                      onMouseEnter={() => setActiveSearchIdx(idx)}
+                      onClick={() => navigateSearchItem(idx)}
+                      className="w-full px-4 py-2.5 flex items-center justify-between text-left cursor-pointer transition-colors"
+                      style={{
+                        background: activeSearchIdx === idx ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                          <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
+                            {etfHit.ticker}
+                          </span>
+                          {etfHit.name}
+                        </div>
+                        <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                          {etfHit.issuer} · {etfHit.strategyType.replace(/_/g, ' ')}
+                        </div>
+                      </div>
+                      <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
+                        P/E {etfHit.weightedPe.toFixed(1)}x
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredSearch.map((row, idx) => {
+                const flatIdx = searchEtfHits.length + idx;
+                return (
+                  <button
+                    key={row.shareClassFigi}
+                    type="button"
+                    onMouseEnter={() => setActiveSearchIdx(flatIdx)}
+                    onClick={() => navigateSearchItem(flatIdx)}
+                    className="w-full px-4 py-3 flex items-center justify-between text-left cursor-pointer hover:opacity-90 transition-colors"
+                    style={{
+                      background: activeSearchIdx === flatIdx ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
+                    }}
+                  >
+                    <div>
+                      <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
+                        <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
+                          {row.primaryTicker}
+                        </span>
+                        {row.name}
+                      </div>
+                      <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                        {row.countryCode} · {row.primaryMic} · {row.gicsSector}
+                      </div>
+                    </div>
+                    <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
+                      {row.shareClassFigi}
+                    </span>
+                  </button>
+                );
+              })}
+              {totalSearchItems === 0 && (
                 <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
                   No developed-market value securities matched.
                 </div>

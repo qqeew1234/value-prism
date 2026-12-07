@@ -8,6 +8,7 @@ import { LocalizedRouteErrorBoundary } from './components/ErrorBoundary';
 
 const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default: m.PulsePage })));
 const ScreenerPage = lazy(() => import('./pages/ScreenerPage').then((m) => ({ default: m.ScreenerPage })));
+const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
 const StockWorkbenchPage = lazy(() =>
   import('./pages/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
 );
@@ -32,6 +33,7 @@ function RoutedViews() {
         <Routes>
           <Route path="/" element={<PulsePage />} />
           <Route path="/screener" element={<ScreenerPage />} />
+          <Route path="/compare" element={<ComparePage />} />
           <Route path="/stocks/:figi" element={<StockWorkbenchPage />} />
           <Route path="/etfs" element={<EtfsPage />} />
           <Route path="/etfs/:ticker" element={<EtfDetailPage />} />

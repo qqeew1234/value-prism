@@ -1,9 +1,16 @@
+import {
+  computeEtfBenchmarkBars,
+  computeRange52W,
+  computeSmaSeries,
+  normalizeBarsToPctReturn,
+} from '@/shared/analytics';
 import { validateDevelopedEquity } from '@/shared/allowlist';
 import { enforceEuDsmSnippet } from '@/shared/compliance';
 import { convertCurrency, normalizeLondonPence } from '@/shared/currency';
 import type {
   AnchorEtf,
   ChartEventMarker,
+  CompareSecurityItem,
   DailyBar,
   DailyBriefing,
   EtfHoldingSnapshot,
@@ -11,9 +18,13 @@ import type {
   FxRate,
   NewsEventCluster,
   NewsSourceArticle,
+  NormalizedReturnPoint,
+  Range52W,
   RebalancingDiff,
+  RegionGroup,
   RegulatoryFiling,
   Security,
+  SmaPoint,
   SyncRunRecord,
   SyncStageResult,
   ThesisStatus,
@@ -38,8 +49,11 @@ import {
 
 export interface ScreenerQuery {
   countries?: string[];
+  sectors?: string[];
+  regions?: RegionGroup[];
   etfs?: string[];
   styles?: ValueStyleTag[];
+  minOverlap?: number;
   minFScore?: number;
   maxFwdPe?: number;
   maxPb?: number;
@@ -525,8 +539,11 @@ export class ValuePrismRepository {
       const thesisStatus: ThesisStatus = report?.thesisStatus ?? 'intact';
 
       if (query.countries && query.countries.length > 0 && !query.countries.includes(sec.countryCode)) continue;
+      if (query.sectors && query.sectors.length > 0 && !query.sectors.includes(sec.gicsSector)) continue;
+      if (query.regions && query.regions.length > 0 && !query.regions.includes(sec.region)) continue;
       if (query.etfs && query.etfs.length > 0 && !etfMemberships.some((m) => query.etfs!.includes(m.etfTicker))) continue;
       if (query.styles && query.styles.length > 0 && !query.styles.some((s) => sec.valueStyleTags.includes(s))) continue;
+      if (query.minOverlap !== undefined && sec.etfOverlapCount < query.minOverlap) continue;
       if (query.minFScore !== undefined && sec.piotroskiFScore < query.minFScore) continue;
       if (query.maxFwdPe !== undefined && sec.fwdPe > query.maxFwdPe) continue;
       if (query.maxPb !== undefined && sec.pbRatio > query.maxPb) continue;
@@ -567,11 +584,40 @@ export class ValuePrismRepository {
     return rows;
   }
 
+  private async loadBarsForListing(listing: ExchangeListing): Promise<DailyBar[]> {
+    if (this.db) {
+      await ensureBarsForListing(this.db, listing.id);
+      const { results } = await this.db
+        .prepare('SELECT * FROM daily_bars WHERE listing_id = ? ORDER BY timestamp_sec ASC')
+        .bind(listing.id)
+        .all<Record<string, unknown>>();
+      return results.map((r) => ({
+        listingId: String(r.listing_id),
+        timestampSec: Number(r.timestamp_sec),
+        open: Number(r.open),
+        high: Number(r.high),
+        low: Number(r.low),
+        close: Number(r.close),
+        volume: Number(r.volume),
+      }));
+    }
+    return generateDeterministicBarsForListing(listing, 180);
+  }
+
   async getBarsAndMarkers(
     figi: string,
     listingIdParam?: string,
     range: '1M' | '3M' | '6M' | '1Y' = '6M',
-  ): Promise<{ listing: ExchangeListing; bars: DailyBar[]; markers: ChartEventMarker[] } | null> {
+    benchmarkEtf?: string,
+  ): Promise<{
+    listing: ExchangeListing;
+    bars: DailyBar[];
+    markers: ChartEventMarker[];
+    sma20: SmaPoint[];
+    sma50: SmaPoint[];
+    range52w: Range52W;
+    benchmarkSeries: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
+  } | null> {
     const [securities, listings, filings, news, diffs] = await Promise.all([
       this.getAllSecurities(),
       this.getAllListings(),
@@ -590,28 +636,43 @@ export class ValuePrismRepository {
       secListings[0];
     if (!listing) return null;
 
-    let allBars: DailyBar[];
-    if (this.db) {
-      await ensureBarsForListing(this.db, listing.id);
-      const { results } = await this.db
-        .prepare('SELECT * FROM daily_bars WHERE listing_id = ? ORDER BY timestamp_sec ASC')
-        .bind(listing.id)
-        .all<Record<string, unknown>>();
-      allBars = results.map((r) => ({
-        listingId: String(r.listing_id),
-        timestampSec: Number(r.timestamp_sec),
-        open: Number(r.open),
-        high: Number(r.high),
-        low: Number(r.low),
-        close: Number(r.close),
-        volume: Number(r.volume),
-      }));
-    } else {
-      allBars = generateDeterministicBarsForListing(listing, 180);
+    const allBars = await this.loadBarsForListing(listing);
+    const limitByRange: Record<string, number> = { '1M': 22, '3M': 65, '6M': 130, '1Y': 180 };
+    const sliceLen = limitByRange[range] ?? 130;
+    const bars = allBars.slice(-sliceLen);
+    const minTs = bars.length > 0 ? bars[0].timestampSec : 0;
+
+    const sma20 = computeSmaSeries(allBars, 20).filter((p) => p.timestampSec >= minTs);
+    const sma50 = computeSmaSeries(allBars, 50).filter((p) => p.timestampSec >= minTs);
+    const range52w = computeRange52W(allBars);
+
+    let benchmarkSeries: { etfTicker: string; points: NormalizedReturnPoint[] } | null = null;
+    if (benchmarkEtf && benchmarkEtf.trim()) {
+      const etfTicker = benchmarkEtf.trim().toUpperCase();
+      const etfHoldings = (await this.getHoldingsForEtf(etfTicker)).slice(0, 12);
+      if (etfHoldings.length > 0) {
+        const primaryBySec = new Map<string, ExchangeListing>();
+        for (const l of listings) {
+          if (l.isPrimary || !primaryBySec.has(l.securityId)) {
+            primaryBySec.set(l.securityId, l);
+          }
+        }
+        const barsBySec = new Map<string, DailyBar[]>();
+        await Promise.all(
+          etfHoldings.map(async (h) => {
+            const p = primaryBySec.get(h.securityId);
+            if (!p) return;
+            const constituentBars = await this.loadBarsForListing(p);
+            barsBySec.set(h.securityId, constituentBars.slice(-sliceLen));
+          }),
+        );
+        const points = computeEtfBenchmarkBars(etfHoldings, barsBySec);
+        if (points.length > 0) {
+          benchmarkSeries = { etfTicker, points };
+        }
+      }
     }
 
-    const limitByRange: Record<string, number> = { '1M': 22, '3M': 65, '6M': 130, '1Y': 180 };
-    const bars = allBars.slice(-(limitByRange[range] ?? 130));
     const barTimes = bars.map((b) => b.timestampSec);
 
     const snapToNearestBarTime = (isoDate: string): number | null => {
@@ -681,7 +742,47 @@ export class ValuePrismRepository {
         return true;
       });
 
-    return { listing, bars, markers: uniqueMarkers };
+    return { listing, bars, markers: uniqueMarkers, sma20, sma50, range52w, benchmarkSeries };
+  }
+
+  async getCompareBundle(
+    figis: string[],
+    range: '1M' | '3M' | '6M' | '1Y' = '6M',
+  ): Promise<CompareSecurityItem[]> {
+    const limitByRange: Record<string, number> = { '1M': 22, '3M': 65, '6M': 130, '1Y': 180 };
+    const sliceLen = limitByRange[range] ?? 130;
+
+    const items: CompareSecurityItem[] = [];
+    for (const rawFigi of figis) {
+      const security = await this.getSecurityByIdentifier(rawFigi);
+      if (!security) continue;
+      const [secListings, etfHoldings, valueTrapReport] = await Promise.all([
+        this.getListingsForSecurity(security.id),
+        this.getHoldingsForSecurity(security.id),
+        this.getValueTrapReport(security.id),
+      ]);
+      const primaryListing = secListings.find((l) => l.isPrimary) ?? secListings[0];
+      if (!primaryListing) continue;
+
+      const allBars = await this.loadBarsForListing(primaryListing);
+      const bars = allBars.slice(-sliceLen);
+      const normalizedSeries = normalizeBarsToPctReturn(bars);
+      const periodReturnPct =
+        normalizedSeries.length > 0 ? normalizedSeries[normalizedSeries.length - 1].pctReturn : 0;
+      const range52w = computeRange52W(bars);
+
+      items.push({
+        security,
+        primaryListing,
+        etfHoldings,
+        valueTrapReport,
+        normalizedSeries,
+        periodReturnPct,
+        rangeHigh: range52w.high,
+        rangeLow: range52w.low,
+      });
+    }
+    return items;
   }
 
   async auditAllowlistCompliance(): Promise<{ totalSecurities: number; nonAllowlistedCount: number; countriesCovered: number; ftsIndexedCount: number }> {
@@ -930,6 +1031,14 @@ export class ValuePrismRepository {
       whereClauses.push(`s.country_code IN (${query.countries.map(() => '?').join(',')})`);
       bindings.push(...query.countries);
     }
+    if (query.sectors && query.sectors.length > 0) {
+      whereClauses.push(`s.gics_sector IN (${query.sectors.map(() => '?').join(',')})`);
+      bindings.push(...query.sectors);
+    }
+    if (query.regions && query.regions.length > 0) {
+      whereClauses.push(`s.region IN (${query.regions.map(() => '?').join(',')})`);
+      bindings.push(...query.regions);
+    }
     if (query.etfs && query.etfs.length > 0) {
       whereClauses.push(
         `EXISTS (SELECT 1 FROM etf_holding_snapshots h WHERE h.security_id = s.id AND h.etf_ticker IN (${query.etfs.map(() => '?').join(',')}))`,
@@ -940,6 +1049,10 @@ export class ValuePrismRepository {
       const styleConds = query.styles.map(() => `s.value_style_tags_json LIKE ?`);
       whereClauses.push(`(${styleConds.join(' OR ')})`);
       for (const st of query.styles) bindings.push(`%"${st}"%`);
+    }
+    if (query.minOverlap !== undefined) {
+      whereClauses.push('s.etf_overlap_count >= ?');
+      bindings.push(query.minOverlap);
     }
     if (query.minFScore !== undefined) {
       whereClauses.push('s.piotroski_f_score >= ?');
@@ -1221,6 +1334,49 @@ export class ValuePrismRepository {
     for (let i = 0; i < stmts.length; i += 50) {
       await this.db.batch(stmts.slice(i, i + 50));
     }
+    return updates.length;
+  }
+
+  async replaceDailyBarsForListing(listingId: string, bars: DailyBar[]): Promise<number> {
+    if (bars.length === 0) return 0;
+    if (!this.db) return bars.length;
+    await this.init();
+    await this.db.prepare('DELETE FROM daily_bars WHERE listing_id = ?').bind(listingId).run();
+    return this.upsertDailyBars(bars);
+  }
+
+  async upsertDailyBars(bars: DailyBar[]): Promise<number> {
+    if (bars.length === 0) return 0;
+    if (!this.db) return bars.length;
+    await this.init();
+    const stmts = bars.map((b) =>
+      this.db!
+        .prepare(
+          `INSERT OR REPLACE INTO daily_bars (listing_id, timestamp_sec, open, high, low, close, volume)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(b.listingId, b.timestampSec, b.open, b.high, b.low, b.close, b.volume),
+    );
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
+    return bars.length;
+  }
+
+  async updateAnchorEtfQuotes(
+    updates: Array<{ ticker: string; priceUsd: number; dayChangePct: number; lastSyncedAt: string }>,
+  ): Promise<number> {
+    if (updates.length === 0) return 0;
+    if (!this.db) return updates.length;
+    await this.init();
+    const stmts = updates.map((u) =>
+      this.db!
+        .prepare(
+          `UPDATE anchor_etfs SET price_usd = ?, day_change_pct = ?, last_synced_at = ? WHERE ticker = ?`,
+        )
+        .bind(u.priceUsd, u.dayChangePct, u.lastSyncedAt, u.ticker.toUpperCase()),
+    );
+    await this.db.batch(stmts);
     return updates.length;
   }
 

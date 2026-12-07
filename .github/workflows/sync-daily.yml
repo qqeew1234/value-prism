@@ -1,0 +1,80 @@
+name: Daily Universe Sync (Stage-by-Stage)
+
+on:
+  schedule:
+    # Mon-Fri 06:00 UTC (replaces Cloudflare Worker Cron to avoid free-tier subrequest/CPU limits)
+    - cron: '0 6 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: 'Comma-separated stages (default: all 7 stages sequentially)'
+        type: string
+        default: 'fx_ecb,etf_holdings,quotes,filings,news_gemini,value_trap_refresh,daily_briefing'
+      max_quote_credits:
+        description: 'Max Twelve Data credits for quotes stage (1-20, default 7)'
+        type: string
+        default: '7'
+
+concurrency:
+  group: sync-daily
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sequential Stage Sync → Worker /api/jobs/sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run stage-by-stage sync against Cloudflare Worker
+        env:
+          VALUE_PRISM_WORKER_URL: ${{ secrets.VALUE_PRISM_WORKER_URL }}
+          SYNC_ADMIN_TOKEN: ${{ secrets.SYNC_ADMIN_TOKEN }}
+          STAGES_INPUT: ${{ inputs.stages || 'fx_ecb,etf_holdings,quotes,filings,news_gemini,value_trap_refresh,daily_briefing' }}
+          MAX_QUOTE_CREDITS: ${{ inputs.max_quote_credits || '7' }}
+        shell: bash
+        run: |
+          set -u
+          WORKER_URL="${VALUE_PRISM_WORKER_URL%/}"
+          if [ -z "$WORKER_URL" ]; then
+            echo "::error::VALUE_PRISM_WORKER_URL secret is not configured."
+            exit 1
+          fi
+          if [ -z "$SYNC_ADMIN_TOKEN" ]; then
+            echo "::error::SYNC_ADMIN_TOKEN secret is not configured."
+            exit 1
+          fi
+
+          IFS=',' read -ra STAGES <<< "$STAGES_INPUT"
+          FAILED=0
+
+          for raw_stage in "${STAGES[@]}"; do
+            stage="$(echo "$raw_stage" | xargs)"
+            [ -z "$stage" ] && continue
+
+            echo "=== Running stage: $stage ==="
+            payload="{\"stages\":[\"$stage\"],\"maxQuoteCredits\":${MAX_QUOTE_CREDITS},\"maxReportsRefresh\":3,\"updateExistingOnly\":true}"
+
+            http_code=$(curl -sS -o /tmp/sync_resp.json -w "%{http_code}" \
+              -X POST "${WORKER_URL}/api/jobs/sync" \
+              -H "Content-Type: application/json" \
+              -H "x-sync-token: ${SYNC_ADMIN_TOKEN}" \
+              --max-time 60 \
+              -d "$payload")
+
+            echo "HTTP $http_code"
+            cat /tmp/sync_resp.json
+            echo ""
+
+            if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
+              echo "::warning::Stage $stage failed with HTTP $http_code"
+              FAILED=1
+            fi
+          done
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::One or more sync stages failed."
+            exit 1
+          fi

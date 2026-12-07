@@ -284,3 +284,98 @@ export interface SyncRunRecord {
   allowlistRejected: number;
   stepSummary: SyncStageResult[];
 }
+
+export interface EtfSharedHolding {
+  securityId: string;
+  shareClassFigi: string;
+  primaryTicker: string;
+  name: string;
+  weightA: number;
+  weightB: number;
+}
+
+export interface EtfPairOverlap {
+  etfA: string;
+  etfB: string;
+  sharedCount: number;
+  countOverlapPct: number;
+  weightOverlapPct: number;
+  sharedHoldings: EtfSharedHolding[];
+}
+
+export interface PortfolioXRayAllocation {
+  ticker: string;
+  weightPct: number;
+}
+
+export interface PortfolioXRayHolding {
+  securityId: string;
+  shareClassFigi: string;
+  primaryTicker: string;
+  name: string;
+  countryCode: string;
+  gicsSector: string;
+  combinedWeightPct: number;
+  contributingEtfs: Array<{ etfTicker: string; contributionPct: number }>;
+}
+
+export interface PortfolioXRayResult {
+  normalizedAllocations: PortfolioXRayAllocation[];
+  weightedTerPct: number;
+  weightedPe: number;
+  weightedPb: number;
+  weightedFScore: number;
+  weightedShareholderYieldPct: number;
+  uniqueSecuritiesCount: number;
+  top10ConcentrationPct: number;
+  topHoldings: PortfolioXRayHolding[];
+  sectorBreakdown: Array<{ sector: string; weightPct: number }>;
+  countryBreakdown: Array<{ countryCode: string; region: RegionGroup; weightPct: number }>;
+}
+
+export interface FactorPercentileProfile {
+  value: number;
+  cashFlow: number;
+  quality: number;
+  shareholderReturn: number;
+  etfConsensus: number;
+  scope: 'sector' | 'universe';
+  sampleSize: number;
+}
+
+export interface SmaPoint {
+  timestampSec: number;
+  value: number;
+}
+
+export interface Range52W {
+  low: number;
+  high: number;
+  current: number;
+  positionPct: number;
+}
+
+export interface NormalizedReturnPoint {
+  timestampSec: number;
+  pctReturn: number;
+  close: number;
+}
+
+export interface CompareSecurityItem {
+  security: Security;
+  primaryListing: ExchangeListing;
+  etfHoldings: EtfHoldingSnapshot[];
+  valueTrapReport: ValueTrapReport | null;
+  normalizedSeries: NormalizedReturnPoint[];
+  periodReturnPct: number;
+  rangeHigh: number;
+  rangeLow: number;
+}
+
+export interface SearchEtfHit {
+  ticker: string;
+  name: string;
+  issuer: string;
+  strategyType: ValueStyleTag;
+  weightedPe: number;
+}

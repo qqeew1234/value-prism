@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ColorType,
+  createChart,
+  LineSeries,
+  type UTCTimestamp,
+} from 'lightweight-charts';
+import { useTheme } from '@/client/lib/theme';
+import { formatPct } from '@/shared/currency';
+import type { CompareSecurityItem } from '@/shared/types';
+
+export const COMPARE_SERIES_COLORS = ['#1D4ED8', '#15803D', '#9333EA', '#D97706'] as const;
+
+interface CompareReturnChartProps {
+  items: CompareSecurityItem[];
+  range: '1M' | '3M' | '6M' | '1Y';
+  onRangeChange: (range: '1M' | '3M' | '6M' | '1Y') => void;
+  title: string;
+}
+
+const RANGES: Array<'1M' | '3M' | '6M' | '1Y'> = ['1M', '3M', '6M', '1Y'];
+
+/**
+ * TradingView Lightweight Charts v5 multi-series normalized return (%) overlay chart.
+ * Strictly v5 LineSeries API, UTC seconds timestamps, and attributionLogo: true.
+ */
+export function CompareReturnChart({ items, range, onRangeChange, title }: CompareReturnChartProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const { theme } = useTheme();
+  const [hoverValues, setHoverValues] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || items.length === 0) return;
+
+    const isDark = theme === 'dark';
+    const chart = createChart(el, {
+      width: el.clientWidth,
+      height: 340,
+      layout: {
+        background: { type: ColorType.Solid, color: isDark ? '#131C2B' : '#FFFFFF' },
+        textColor: isDark ? '#CBD5E1' : '#334155',
+        fontFamily: "'JetBrains Mono', monospace",
+        fontSize: 12,
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: isDark ? '#1E293B' : '#F1F5F9' },
+        horzLines: { color: isDark ? '#1E293B' : '#F1F5F9' },
+      },
+      rightPriceScale: {
+        borderColor: isDark ? '#2D3D55' : '#CBD5E1',
+      },
+      timeScale: {
+        borderColor: isDark ? '#2D3D55' : '#CBD5E1',
+        timeVisible: false,
+      },
+      crosshair: {
+        vertLine: { color: isDark ? '#60A5FA' : '#1D4ED8', width: 1, style: 2 },
+        horzLine: { color: isDark ? '#60A5FA' : '#1D4ED8', width: 1, style: 2 },
+      },
+    });
+
+    const seriesMeta: Array<{ figi: string; series: ReturnType<typeof chart.addSeries> }> = [];
+
+    items.forEach((item, idx) => {
+      const color = COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.length];
+      const lineSeries = chart.addSeries(LineSeries, {
+        color,
+        lineWidth: 2,
+        priceFormat: {
+          type: 'custom',
+          formatter: (price: number) => `${price >= 0 ? '+' : ''}${price.toFixed(1)}%`,
+        },
+      });
+      const sorted = [...item.normalizedSeries].sort((a, b) => a.timestampSec - b.timestampSec);
+      lineSeries.setData(
+        sorted.map((p) => ({
+          time: p.timestampSec as UTCTimestamp,
+          value: p.pctReturn,
+        })),
+      );
+      seriesMeta.push({ figi: item.security.shareClassFigi, series: lineSeries });
+    });
+
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time) {
+        setHoverValues({});
+        return;
+      }
+      const next: Record<string, number> = {};
+      for (const { figi, series } of seriesMeta) {
+        const pt = param.seriesData.get(series) as { value?: number } | undefined;
+        if (pt && typeof pt.value === 'number') {
+          next[figi] = pt.value;
+        }
+      }
+      setHoverValues(next);
+    });
+
+    chart.timeScale().fitContent();
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 0) {
+          chart.applyOptions({ width: entry.contentRect.width });
+        }
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      chart.remove();
+    };
+  }, [items, theme]);
+
+  return (
+    <div
+      className="rounded-xl border overflow-hidden"
+      style={{
+        background: 'var(--bg-surface)',
+        borderColor: 'var(--border-default)',
+        boxShadow: 'var(--shadow-card)',
+      }}
+    >
+      <div
+        className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-bold" style={{ color: 'var(--ink-primary)' }}>
+            {title}
+          </span>
+          {items.map((item, idx) => {
+            const color = COMPARE_SERIES_COLORS[idx % COMPARE_SERIES_COLORS.length];
+            const val = hoverValues[item.security.shareClassFigi] ?? item.periodReturnPct;
+            return (
+              <span key={item.security.shareClassFigi} className="inline-flex items-center gap-1.5 font-mono-num">
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: color }} />
+                <span className="font-bold" style={{ color: 'var(--ink-primary)' }}>
+                  {item.primaryListing.localTicker}
+                </span>
+                <span className="font-semibold" style={{ color: val >= 0 ? 'var(--positive)' : 'var(--negative)' }}>
+                  {formatPct(val)}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+
+        <div
+          className="inline-flex rounded-lg border p-0.5"
+          style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}
+        >
+          {RANGES.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => onRangeChange(r)}
+              className="px-2.5 py-1 rounded-md text-xs font-mono-num font-semibold cursor-pointer transition-colors"
+              style={{
+                background: range === r ? 'var(--bg-surface)' : 'transparent',
+                color: range === r ? 'var(--accent-blue)' : 'var(--ink-muted)',
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div ref={containerRef} className="w-full" style={{ minHeight: 340 }} />
+    </div>
+  );
+}

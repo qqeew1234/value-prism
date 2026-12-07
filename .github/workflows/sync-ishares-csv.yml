@@ -1,0 +1,52 @@
+name: Sync iShares Holdings CSV
+
+on:
+  schedule:
+    # Daily Mon-Fri at 06:30 UTC (after Cloudflare Worker 06:00 UTC SEC N-PORT & FX sync)
+    - cron: '30 6 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      update_existing_only:
+        description: 'Update existing universe weights/diffs only (skip unindexed securities)'
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Download and validate CSVs without posting to Worker'
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-ishares-csv
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync-csv:
+    name: Fetch iShares CSV (Playwright) → Worker Ingest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Fetch iShares CSVs & push to Worker /api/jobs/ingest-holdings
+        env:
+          VALUE_PRISM_WORKER_URL: ${{ secrets.VALUE_PRISM_WORKER_URL }}
+          SYNC_ADMIN_TOKEN: ${{ secrets.SYNC_ADMIN_TOKEN }}
+          UPDATE_EXISTING_ONLY: ${{ inputs.update_existing_only != false && 'true' || 'false' }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: node scripts/sync-ishares-csv.mjs

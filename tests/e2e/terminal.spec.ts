@@ -77,4 +77,50 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.getByRole('button', { name: 'Toggle UI language between English and Korean' }).click();
     await expect(page.getByText('글로벌 선진 가치주 유니버스 맵')).toBeVisible();
   });
+
+  test('renders Pulse FX/Movers, ETF Overlap/X-Ray, Screener presets to Compare, Chart SMA/Area, and Ctrl+K ETF search', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
+    // Pulse FX Strip & Market Movers
+    await page.goto('/');
+    await expect(page.getByText('ECB FX Reference Rates (Base USD)')).toBeVisible();
+    await expect(page.getByText('Market Movers & Value Leaders')).toBeVisible();
+
+    // ETFs Pairwise Overlap & Portfolio X-Ray
+    await page.goto('/etfs');
+    await expect(page.getByText('Interactive Portfolio X-Ray (Look-Through)')).toBeVisible();
+    await expect(page.getByText('7×7 Anchor ETF Pairwise Overlap Matrix')).toBeVisible();
+
+    // Screener Presets + Checkboxes -> /compare
+    await page.goto('/screener');
+    await page.getByRole('button', { name: 'Consensus Global (≥3 ETFs)' }).click();
+    const checkboxes = page.locator('tbody input[type="checkbox"]');
+    await expect(checkboxes.first()).toBeVisible();
+    await checkboxes.nth(0).check();
+    await checkboxes.nth(1).check();
+    await page.getByRole('link', { name: /Compare Selected \(2\)/ }).click();
+    await expect(page).toHaveURL(/\/compare\?figis=/);
+    await expect(page.getByText('Side-by-Side Value Equity Comparison')).toBeVisible();
+    await expect(page.locator('canvas').first()).toBeVisible();
+
+    // Stock Workbench SMA / Area / 52W Range / 5-Axis Factor Card
+    await page.goto('/stocks/BBG001S5V8V9');
+    await expect(page.getByText('1Y Trading Range')).toBeVisible();
+    await expect(page.getByText('Value Prism 5-Axis Quantitative Percentile')).toBeVisible();
+    await page.getByRole('button', { name: 'SMA 20' }).click();
+    await page.getByRole('button', { name: 'area' }).click();
+
+    // Quick Search ETF hit via keyboard Enter
+    await page.getByRole('button', { name: 'Open quick equity search' }).click();
+    const searchInput = page.getByPlaceholder('Search ticker, FIGI, or company…');
+    await searchInput.fill('IWVL');
+    await expect(page.getByRole('button', { name: /IWVLiShares Edge MSCI World Value/ })).toBeVisible();
+    await searchInput.press('Enter');
+    await expect(page).toHaveURL(/\/etfs\/IWVL$/);
+
+    expect(consoleErrors).toEqual([]);
+  });
 });

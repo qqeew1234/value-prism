@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Grid3X3 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { PortfolioXRayCard } from '@/client/components/etf/PortfolioXRayCard';
 import { formatMultiple, formatPct } from '@/shared/currency';
-import type { AnchorEtf, RebalancingDiff, Security } from '@/shared/types';
+import type { AnchorEtf, EtfPairOverlap, RebalancingDiff, Security } from '@/shared/types';
 
 interface EtfsResponse {
   etfs: Array<AnchorEtf & { indexedHoldingsCount?: number }>;
@@ -11,14 +13,29 @@ interface EtfsResponse {
   rebalancingDiffs: RebalancingDiff[];
 }
 
+interface OverlapResponse {
+  etfTickers: string[];
+  matrix: Record<string, Record<string, EtfPairOverlap>>;
+}
+
 export function EtfsPage() {
   const { t } = useI18n();
   const [data, setData] = useState<EtfsResponse | null>(null);
+  const [overlap, setOverlap] = useState<OverlapResponse | null>(null);
+  const [overlapMode, setOverlapMode] = useState<'weight' | 'count'>('weight');
+  const [selectedPair, setSelectedPair] = useState<{ a: string; b: string }>({ a: 'IWVL', b: 'EFV' });
 
   useEffect(() => {
     fetch('/api/etfs')
       .then((r) => r.json() as Promise<EtfsResponse>)
       .then((d) => setData(d))
+      .catch(() => {});
+
+    fetch('/api/etfs/overlap')
+      .then((r) => (r.ok ? (r.json() as Promise<OverlapResponse>) : null))
+      .then((d) => {
+        if (d) setOverlap(d);
+      })
       .catch(() => {});
   }, []);
 
@@ -107,6 +124,175 @@ export function EtfsPage() {
           </table>
         </div>
       </section>
+
+      {/* Interactive Portfolio X-Ray */}
+      <PortfolioXRayCard etfs={data.etfs} />
+
+      {/* 7x7 Pairwise ETF Overlap Heatmap Matrix */}
+      {overlap && (
+        <section
+          className="rounded-xl border p-5 space-y-4"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Grid3X3 className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+                <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+                  {t('etfs.overlapTitle')}
+                </h2>
+              </div>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                {t('etfs.overlapSubtitle')}
+              </p>
+            </div>
+
+            <div
+              className="inline-flex rounded-lg border p-0.5 text-xs"
+              style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}
+            >
+              {(
+                [
+                  ['weight', t('etfs.weightOverlap')],
+                  ['count', t('etfs.countOverlap')],
+                ] as const
+              ).map(([modeKey, label]) => (
+                <button
+                  key={modeKey}
+                  type="button"
+                  onClick={() => setOverlapMode(modeKey)}
+                  className="px-2.5 py-1 rounded-md font-semibold cursor-pointer"
+                  style={{
+                    background: overlapMode === modeKey ? 'var(--bg-surface)' : 'transparent',
+                    color: overlapMode === modeKey ? 'var(--accent-blue)' : 'var(--ink-muted)',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-center border-collapse text-xs">
+              <thead>
+                <tr>
+                  <th className="py-2 px-2 text-left font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                    ETF
+                  </th>
+                  {overlap.etfTickers.map((col) => (
+                    <th key={col} className="py-2 px-2 font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {overlap.etfTickers.map((rowTicker) => (
+                  <tr key={rowTicker}>
+                    <td className="py-1.5 px-2 text-left font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
+                      {rowTicker}
+                    </td>
+                    {overlap.etfTickers.map((colTicker) => {
+                      const cell = overlap.matrix[rowTicker]?.[colTicker];
+                      const pct = cell
+                        ? overlapMode === 'weight'
+                          ? cell.weightOverlapPct
+                          : cell.countOverlapPct
+                        : 0;
+                      const isSelf = rowTicker === colTicker;
+                      const isSelected = selectedPair.a === rowTicker && selectedPair.b === colTicker;
+                      const bg = isSelf
+                        ? 'var(--bg-surface-subtle)'
+                        : pct >= 50
+                          ? 'var(--accent-blue-soft)'
+                          : pct >= 20
+                            ? 'var(--positive-soft)'
+                            : 'transparent';
+                      const ink = isSelf
+                        ? 'var(--ink-muted)'
+                        : pct >= 50
+                          ? 'var(--accent-blue)'
+                          : pct >= 20
+                            ? 'var(--positive-ink)'
+                            : 'var(--ink-secondary)';
+
+                      return (
+                        <td key={colTicker} className="p-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPair({ a: rowTicker, b: colTicker })}
+                            className="w-full py-2 px-1.5 rounded-md border font-mono-num font-semibold cursor-pointer transition-opacity hover:opacity-85"
+                            style={{
+                              background: bg,
+                              borderColor: isSelected ? 'var(--accent-blue)' : 'var(--border-subtle)',
+                              color: ink,
+                            }}
+                          >
+                            {pct.toFixed(1)}%
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Drilldown for Selected Pair */}
+          {(() => {
+            const pair = overlap.matrix[selectedPair.a]?.[selectedPair.b];
+            if (!pair) return null;
+            return (
+              <div
+                className="rounded-lg border p-3.5 space-y-2.5"
+                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold" style={{ color: 'var(--ink-primary)' }}>
+                    <span className="font-mono-num" style={{ color: 'var(--accent-blue)' }}>
+                      {pair.etfA} ∩ {pair.etfB}
+                    </span>{' '}
+                    — {t('etfs.sharedHoldings')} ({pair.sharedCount})
+                  </span>
+                  <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                    Weight Overlap {pair.weightOverlapPct.toFixed(1)}% · Count Overlap {pair.countOverlapPct.toFixed(1)}%
+                  </span>
+                </div>
+                {pair.sharedHoldings.length === 0 ? (
+                  <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    No shared indexed holdings between {pair.etfA} and {pair.etfB}.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {pair.sharedHoldings.slice(0, 12).map((h) => (
+                      <Link
+                        key={h.securityId}
+                        to={`/stocks/${h.shareClassFigi}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs hover:underline"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--ink-primary)',
+                        }}
+                      >
+                        <span className="font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
+                          {h.primaryTicker}
+                        </span>
+                        <span className="truncate max-w-[140px]">{h.name}</span>
+                        <span className="font-mono-num text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                          {h.weightA.toFixed(1)}% / {h.weightB.toFixed(1)}%
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </section>
+      )}
 
       {/* Sector-Neutral (IWVL/VLUE) vs Deep Value (DFIV/EFV) Sector Exposure */}
       <section

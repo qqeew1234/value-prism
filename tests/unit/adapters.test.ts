@@ -3,11 +3,21 @@ import {
   ANCHOR_ETF_CSV_SOURCES,
   classifyValueStyleTags,
   detectRebalancingDiffs,
+  fetchEtfHoldingsCsv,
   parseAndFilterEtfHoldingsCsv,
 } from '@/worker/services/universe/etfHoldingsIngestor';
+import {
+  normalizeNportIssuerName,
+  parseSecNportXml,
+} from '@/worker/services/universe/secNportAdapter';
 import { resolveOpenFigiBatch } from '@/worker/services/universe/openFigiResolver';
 import { buildFrankfurterEcbUrl, fetchEcbFxRates } from '@/worker/services/fx/frankfurter';
-import { EodhdAdapter, MockMarketDataAdapter, TwelveDataAdapter } from '@/worker/services/market-data';
+import {
+  EodhdAdapter,
+  MockMarketDataAdapter,
+  readMarketDataQuota,
+  TwelveDataAdapter,
+} from '@/worker/services/market-data';
 import { InMemoryCacheStore } from '@/worker/lib/cache';
 import { fetchMarketauxNews } from '@/worker/services/news/marketauxAdapter';
 import {
@@ -223,5 +233,122 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     );
     expect(filings).toHaveLength(1);
     expect(filings[0].form).toBe('8-K');
+  });
+
+  it('enforces Twelve Data minute/daily credit circuit breaker and auto-skips plan-restricted non-US MICs', async () => {
+    const cache = new InMemoryCacheStore();
+    const tdFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('mic_code=XTKS')) {
+        return new Response(
+          JSON.stringify({ status: 'error', code: 403, message: 'XTKS is available on Grow/Pro plan only' }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          meta: { currency: 'USD', symbol: 'VTV' },
+          values: [
+            { datetime: '2026-12-04', open: '170.0', high: '172.0', low: '169.5', close: '171.70', volume: '2500000' },
+            { datetime: '2026-12-03', open: '169.0', high: '170.5', low: '168.5', close: '170.00', volume: '2100000' },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    // Cap at 2 credits per minute
+    const td = new TwelveDataAdapter('td-key', cache, tdFetch as unknown as typeof fetch, 700, 2);
+
+    // 1st credit: US ETF succeeds with derived 1D % change (+1.00%) and 2 bars
+    const res1 = await td.fetchDailySeriesAndQuote({ symbol: 'VTV', mic: 'ARCX', listingId: 'etf-vtv', outputsize: 5 });
+    expect(res1).not.toBeNull();
+    expect(res1?.price).toBe(171.7);
+    expect(res1?.dayChangePct).toBe(1);
+    expect(res1?.bars).toHaveLength(2);
+
+    // 2nd credit: XTKS returns plan-restricted error and gets marked restricted in KV
+    const res2 = await td.fetchDailySeriesAndQuote({ symbol: '7203', mic: 'XTKS', listingId: 'lst-7203', outputsize: 5 });
+    expect(res2?.planRestricted).toBe(true);
+
+    // Retry XTKS: skipped immediately without hitting HTTP or consuming credit
+    const res2Retry = await td.fetchDailySeriesAndQuote({ symbol: '7203', mic: 'XTKS', listingId: 'lst-7203', outputsize: 5 });
+    expect(res2Retry?.planRestricted).toBe(true);
+    expect(tdFetch).toHaveBeenCalledTimes(2);
+
+    // 3rd credit attempt: blocked by minuteCap=2 circuit breaker (no HTTP call)
+    const res3 = await td.fetchDailySeriesAndQuote({ symbol: 'MU', mic: 'XNAS', listingId: 'lst-mu', outputsize: 5 });
+    expect(res3).toBeNull();
+    expect(tdFetch).toHaveBeenCalledTimes(2);
+
+    const quota = await readMarketDataQuota(cache, 700, 2);
+    expect(quota.dailyUsed).toBe(2);
+    expect(quota.minuteUsed).toBe(2);
+    expect(quota.restrictedExchanges).toContain('XTKS');
+  });
+
+  it('rejects HTML interstitial/WAF responses in fetchEtfHoldingsCsv instead of treating them as CSV', async () => {
+    const htmlFetch = vi.fn().mockResolvedValue(
+      new Response('<!DOCTYPE html><html><head><title>iShares</title></head></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/csv;charset=UTF-8' },
+      }),
+    );
+    await expect(
+      fetchEtfHoldingsCsv('https://www.ishares.com/example.csv', htmlFetch as unknown as typeof fetch, 15_000),
+    ).rejects.toThrow(/HTML/i);
+  });
+
+  it('parses SEC Form N-PORT XML for developed equities, rejects non-allowlisted countries & non-equity assets', () => {
+    const sampleXml = `
+      <edgarSubmission>
+        <formData>
+          <genInfo><repPdDate>2026-09-30</repPdDate></genInfo>
+          <invstOrSecs>
+            <invstOrSec>
+              <name>JPMorgan Chase &amp; Co</name>
+              <cusip>46625H100</cusip>
+              <identifiers><isin value="US46625H1005"/></identifiers>
+              <balance>1200000.0</balance>
+              <curCd>USD</curCd>
+              <valUSD>285000000.0</valUSD>
+              <pctVal>3.42</pctVal>
+              <assetCat>EC</assetCat>
+              <invCountry>US</invCountry>
+            </invstOrSec>
+            <invstOrSec>
+              <name>Alibaba Group Holding</name>
+              <identifiers><isin value="KYG017191142"/></identifiers>
+              <balance>500000</balance>
+              <curCd>HKD</curCd>
+              <valUSD>5000000</valUSD>
+              <pctVal>0.50</pctVal>
+              <assetCat>EC</assetCat>
+              <invCountry>CN</invCountry>
+            </invstOrSec>
+            <invstOrSec>
+              <name>US Treasury Bill</name>
+              <balance>1000000</balance>
+              <curCd>USD</curCd>
+              <valUSD>1000000</valUSD>
+              <pctVal>0.15</pctVal>
+              <assetCat>STIV</assetCat>
+              <invCountry>US</invCountry>
+            </invstOrSec>
+          </invstOrSecs>
+        </formData>
+      </edgarSubmission>
+    `;
+
+    const parsed = parseSecNportXml('VTV', sampleXml, { fileDate: '2026-11-27', accessionNumber: '0001-26-0001' });
+    expect(parsed.repPdDate).toBe('2026-09-30');
+    expect(parsed.holdings).toHaveLength(1);
+    expect(parsed.allowlistRejected).toBe(1);
+    expect(parsed.holdings[0].isin).toBe('US46625H1005');
+    expect(parsed.holdings[0].weightPct).toBeCloseTo(3.42, 2);
+    expect(normalizeNportIssuerName('TOYOTA MOTOR CORP')).toBe(
+      normalizeNportIssuerName('Toyota Motor Corporation'),
+    );
   });
 });

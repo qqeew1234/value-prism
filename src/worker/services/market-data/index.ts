@@ -3,6 +3,33 @@ import { SEED_LISTINGS, generateDeterministicBarsForListing } from '@/worker/db/
 import type { CacheStore } from '@/worker/lib/cache';
 import type { DailyBar, MarketDelayType } from '@/shared/types';
 
+export const DEFAULT_TWELVE_DATA_MINUTE_CAP = 7;
+export const DEFAULT_TWELVE_DATA_DAILY_CAP = 700;
+
+const US_MICS = new Set(['XNYS', 'XNAS', 'ARCX', 'BATS']);
+const PLAN_RESTRICTED_PATTERN = /\b(grow|pro|ultra|plan|upgrade|not available|access denied|entitlement)\b/i;
+
+export interface MarketDataQuotaStatus {
+  dailyUsed: number;
+  dailyCap: number;
+  minuteUsed: number;
+  minuteCap: number;
+  restrictedExchanges: string[];
+}
+
+export interface MarketSeriesSyncResult {
+  mic: string;
+  ticker: string;
+  listingId: string;
+  price: number;
+  dayChangePct: number;
+  currency: string;
+  bars: DailyBar[];
+  asOfUtcSec: number;
+  provider: string;
+  planRestricted?: boolean;
+}
+
 export interface MarketQuote {
   mic: string;
   ticker: string;
@@ -18,10 +45,103 @@ export interface MarketDataProvider {
   readonly providerName: string;
   getQuote(mic: string, ticker: string, isSessionOpen?: boolean): Promise<MarketQuote | null>;
   getDailyBars(listingId: string, limit?: number): Promise<DailyBar[]>;
+  fetchDailySeriesAndQuote?(params: {
+    symbol: string;
+    mic?: string;
+    listingId: string;
+    outputsize: number;
+  }): Promise<MarketSeriesSyncResult | null>;
 }
 
+function getQuotaKeys(now = new Date()) {
+  const iso = now.toISOString();
+  return {
+    dayKey: `quota:twelvedata:day:${iso.slice(0, 10)}`,
+    minKey: `quota:twelvedata:min:${iso.slice(0, 16)}`,
+  };
+}
+
+export async function readMarketDataQuota(
+  cache?: CacheStore,
+  dailyCap = DEFAULT_TWELVE_DATA_DAILY_CAP,
+  minuteCap = DEFAULT_TWELVE_DATA_MINUTE_CAP,
+): Promise<MarketDataQuotaStatus> {
+  if (!cache) {
+    return { dailyUsed: 0, dailyCap, minuteUsed: 0, minuteCap, restrictedExchanges: [] };
+  }
+  const { dayKey, minKey } = getQuotaKeys();
+  const [dayRaw, minRaw, restrictedRaw] = await Promise.all([
+    cache.get(dayKey),
+    cache.get(minKey),
+    cache.get('twelvedata:restricted_list'),
+  ]);
+  let restrictedExchanges: string[] = [];
+  if (restrictedRaw) {
+    try {
+      restrictedExchanges = JSON.parse(restrictedRaw) as string[];
+    } catch {
+      restrictedExchanges = [];
+    }
+  }
+  return {
+    dailyUsed: Number.parseInt(dayRaw ?? '0', 10) || 0,
+    dailyCap,
+    minuteUsed: Number.parseInt(minRaw ?? '0', 10) || 0,
+    minuteCap,
+    restrictedExchanges,
+  };
+}
+
+export async function consumeMarketDataCredit(
+  cache?: CacheStore,
+  dailyCap = DEFAULT_TWELVE_DATA_DAILY_CAP,
+  minuteCap = DEFAULT_TWELVE_DATA_MINUTE_CAP,
+): Promise<boolean> {
+  if (!cache) return true;
+  const { dayKey, minKey } = getQuotaKeys();
+  const [dayRaw, minRaw] = await Promise.all([cache.get(dayKey), cache.get(minKey)]);
+  const dailyUsed = Number.parseInt(dayRaw ?? '0', 10) || 0;
+  const minuteUsed = Number.parseInt(minRaw ?? '0', 10) || 0;
+  if (dailyUsed >= dailyCap || minuteUsed >= minuteCap) {
+    return false;
+  }
+  await Promise.all([
+    cache.put(dayKey, String(dailyUsed + 1), 90_000),
+    cache.put(minKey, String(minuteUsed + 1), 75),
+  ]);
+  return true;
+}
+
+export async function isExchangePlanRestricted(cache: CacheStore | undefined, mic: string | undefined): Promise<boolean> {
+  if (!cache || !mic) return false;
+  const upper = mic.toUpperCase();
+  if (US_MICS.has(upper)) return false;
+  const flag = await cache.get(`twelvedata:restricted:${upper}`);
+  return flag === '1';
+}
+
+export async function markExchangePlanRestricted(cache: CacheStore | undefined, mic: string | undefined): Promise<void> {
+  if (!cache || !mic) return;
+  const upper = mic.toUpperCase();
+  if (US_MICS.has(upper)) return;
+  await cache.put(`twelvedata:restricted:${upper}`, '1', 86_400);
+  const existingRaw = await cache.get('twelvedata:restricted_list');
+  const set = new Set<string>();
+  if (existingRaw) {
+    try {
+      for (const m of JSON.parse(existingRaw) as string[]) set.add(m);
+    } catch {
+      // ignore
+    }
+  }
+  set.add(upper);
+  await cache.put('twelvedata:restricted_list', JSON.stringify(Array.from(set).sort()), 86_400);
+}
+
+const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
+
 /**
- * Primary Commercial Production Adapter: Twelve Data Venture / Enterprise.
+ * Primary Commercial Production Adapter: Twelve Data (credit-safe EOD & time_series).
  */
 export class TwelveDataAdapter implements MarketDataProvider {
   readonly providerName = 'twelve-data';
@@ -29,8 +149,15 @@ export class TwelveDataAdapter implements MarketDataProvider {
   constructor(
     private readonly apiKey: string,
     private readonly cache?: CacheStore,
-    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly fetchImpl: typeof fetch = defaultFetch,
+    private readonly dailyCap = DEFAULT_TWELVE_DATA_DAILY_CAP,
+    private readonly minuteCap = DEFAULT_TWELVE_DATA_MINUTE_CAP,
   ) {}
+
+  private callFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const fn = this.fetchImpl;
+    return fn(input, init);
+  }
 
   async getQuote(mic: string, ticker: string, isSessionOpen = true): Promise<MarketQuote | null> {
     const cacheKey = `quote:${mic}:${ticker}`;
@@ -39,8 +166,16 @@ export class TwelveDataAdapter implements MarketDataProvider {
       if (hit) return JSON.parse(hit) as MarketQuote;
     }
 
-    const url = `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(ticker)}&mic_code=${encodeURIComponent(mic)}&apikey=${encodeURIComponent(this.apiKey)}`;
-    const res = await this.fetchImpl(url);
+    if (await isExchangePlanRestricted(this.cache, mic)) return null;
+    if (!(await consumeMarketDataCredit(this.cache, this.dailyCap, this.minuteCap))) return null;
+
+    const micParam = US_MICS.has(mic.toUpperCase()) ? '' : `&mic_code=${encodeURIComponent(mic)}`;
+    const url = `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(ticker)}${micParam}&apikey=${encodeURIComponent(this.apiKey)}`;
+    const res = await this.callFetch(url);
+    if (res.status === 403) {
+      await markExchangePlanRestricted(this.cache, mic);
+      return null;
+    }
     if (!res.ok) return null;
 
     const data = (await res.json()) as {
@@ -49,8 +184,15 @@ export class TwelveDataAdapter implements MarketDataProvider {
       currency?: string;
       timestamp?: number;
       status?: string;
+      code?: number;
+      message?: string;
     };
-    if (data.status === 'error' || !data.close) return null;
+    if (data.status === 'error' || !data.close) {
+      if (data.code === 403 || (data.message && PLAN_RESTRICTED_PATTERN.test(data.message))) {
+        await markExchangePlanRestricted(this.cache, mic);
+      }
+      return null;
+    }
 
     const quote: MarketQuote = {
       mic,
@@ -64,9 +206,122 @@ export class TwelveDataAdapter implements MarketDataProvider {
     };
 
     if (this.cache) {
-      await this.cache.put(cacheKey, JSON.stringify(quote), isSessionOpen ? 60 : 21600);
+      await this.cache.put(cacheKey, JSON.stringify(quote), isSessionOpen ? 900 : 21600);
     }
     return quote;
+  }
+
+  /**
+   * Credit-optimal single-call sync: fetches OHLCV daily bars and derives latest close + 1D % change
+   * in 1 Twelve Data credit (replacing separate /quote + /time_series calls).
+   */
+  async fetchDailySeriesAndQuote(params: {
+    symbol: string;
+    mic?: string;
+    listingId: string;
+    outputsize: number;
+  }): Promise<MarketSeriesSyncResult | null> {
+    const micUpper = params.mic?.toUpperCase() ?? 'XNYS';
+    if (await isExchangePlanRestricted(this.cache, micUpper)) {
+      return {
+        mic: micUpper,
+        ticker: params.symbol,
+        listingId: params.listingId,
+        price: 0,
+        dayChangePct: 0,
+        currency: 'USD',
+        bars: [],
+        asOfUtcSec: Math.floor(Date.now() / 1000),
+        provider: this.providerName,
+        planRestricted: true,
+      };
+    }
+
+    const allowed = await consumeMarketDataCredit(this.cache, this.dailyCap, this.minuteCap);
+    if (!allowed) return null;
+
+    const micParam = !params.mic || US_MICS.has(micUpper) ? '' : `&mic_code=${encodeURIComponent(micUpper)}`;
+    const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(params.symbol)}${micParam}&interval=1day&outputsize=${params.outputsize}&apikey=${encodeURIComponent(this.apiKey)}`;
+    const res = await this.callFetch(url);
+
+    if (res.status === 403) {
+      await markExchangePlanRestricted(this.cache, micUpper);
+      return {
+        mic: micUpper,
+        ticker: params.symbol,
+        listingId: params.listingId,
+        price: 0,
+        dayChangePct: 0,
+        currency: 'USD',
+        bars: [],
+        asOfUtcSec: Math.floor(Date.now() / 1000),
+        provider: this.providerName,
+        planRestricted: true,
+      };
+    }
+    if (!res.ok) return null;
+
+    const payload = (await res.json()) as {
+      status?: string;
+      code?: number;
+      message?: string;
+      meta?: { currency?: string; symbol?: string };
+      values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }>;
+    };
+
+    if (payload.status === 'error' || !payload.values || payload.values.length === 0) {
+      if (payload.code === 403 || (payload.message && PLAN_RESTRICTED_PATTERN.test(payload.message))) {
+        await markExchangePlanRestricted(this.cache, micUpper);
+        return {
+          mic: micUpper,
+          ticker: params.symbol,
+          listingId: params.listingId,
+          price: 0,
+          dayChangePct: 0,
+          currency: 'USD',
+          bars: [],
+          asOfUtcSec: Math.floor(Date.now() / 1000),
+          provider: this.providerName,
+          planRestricted: true,
+        };
+      }
+      return null;
+    }
+
+    const bars: DailyBar[] = payload.values
+      .map((v) => {
+        const iso = v.datetime.includes('T') ? v.datetime : `${v.datetime}T00:00:00Z`;
+        return {
+          listingId: params.listingId,
+          timestampSec: assertUtcSeconds(Math.floor(Date.parse(iso) / 1000)),
+          open: Number.parseFloat(v.open),
+          high: Number.parseFloat(v.high),
+          low: Number.parseFloat(v.low),
+          close: Number.parseFloat(v.close),
+          volume: Number.parseInt(v.volume ?? '0', 10) || 0,
+        };
+      })
+      .filter((b) => Number.isFinite(b.close) && b.close > 0)
+      .sort((a, b) => a.timestampSec - b.timestampSec);
+
+    if (bars.length === 0) return null;
+
+    const latest = bars[bars.length - 1];
+    const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+    const dayChangePct =
+      prev && prev.close > 0 ? Number((((latest.close - prev.close) / prev.close) * 100).toFixed(2)) : 0;
+
+    return {
+      mic: micUpper,
+      ticker: params.symbol,
+      listingId: params.listingId,
+      price: Number(latest.close.toFixed(2)),
+      dayChangePct,
+      currency: payload.meta?.currency ?? 'USD',
+      bars,
+      asOfUtcSec: latest.timestampSec,
+      provider: this.providerName,
+    };
   }
 
   async getDailyBars(listingId: string, limit = 180): Promise<DailyBar[]> {
@@ -75,7 +330,7 @@ export class TwelveDataAdapter implements MarketDataProvider {
 
     try {
       const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(listing.localTicker)}&mic_code=${encodeURIComponent(listing.mic)}&interval=1day&outputsize=${limit}&apikey=${encodeURIComponent(this.apiKey)}`;
-      const res = await this.fetchImpl(url);
+      const res = await this.callFetch(url);
       if (!res.ok) throw new Error(`TwelveData time_series HTTP ${res.status}`);
 
       const payload = (await res.json()) as {
@@ -117,7 +372,7 @@ export class EodhdAdapter implements MarketDataProvider {
     private readonly apiKey: string,
     environment: string = 'development',
     allowEnterprise: boolean = false,
-    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly fetchImpl: typeof fetch = defaultFetch,
   ) {
     if (environment === 'production' && !allowEnterprise) {
       throw new Error(
@@ -126,9 +381,14 @@ export class EodhdAdapter implements MarketDataProvider {
     }
   }
 
+  private callFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const fn = this.fetchImpl;
+    return fn(input, init);
+  }
+
   async getQuote(mic: string, ticker: string): Promise<MarketQuote | null> {
     const url = `https://eodhd.com/api/real-time/${encodeURIComponent(ticker)}?api_token=${encodeURIComponent(this.apiKey)}&fmt=json`;
-    const res = await this.fetchImpl(url);
+    const res = await this.callFetch(url);
     if (!res.ok) return null;
     const data = (await res.json()) as { close?: number; change_p?: number; timestamp?: number };
     if (typeof data.close !== 'number') return null;
@@ -150,7 +410,7 @@ export class EodhdAdapter implements MarketDataProvider {
 
     try {
       const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(listing.localTicker)}&mic_code=${encodeURIComponent(listing.mic)}&interval=1day&outputsize=${limit}&apikey=${encodeURIComponent(this.apiKey)}`;
-      const res = await this.fetchImpl(url);
+      const res = await this.callFetch(url);
       if (!res.ok) throw new Error(`TwelveData time_series HTTP ${res.status}`);
 
       const payload = (await res.json()) as {
@@ -229,14 +489,24 @@ export class MockMarketDataAdapter implements MarketDataProvider {
 }
 
 export function createMarketDataProvider(
-  env: { TWELVE_DATA_API_KEY?: string; EODHD_API_KEY?: string; ENVIRONMENT?: string; ALLOW_EODHD_ENTERPRISE?: string },
+  env: {
+    TWELVE_DATA_API_KEY?: string;
+    TWELVE_DATA_DAILY_CAP?: string;
+    TWELVE_DATA_MINUTE_CAP?: string;
+    EODHD_API_KEY?: string;
+    ENVIRONMENT?: string;
+    ALLOW_EODHD_ENTERPRISE?: string;
+  },
   cache?: CacheStore,
+  fetchImpl: typeof fetch = defaultFetch,
 ): MarketDataProvider {
   if (env.TWELVE_DATA_API_KEY) {
-    return new TwelveDataAdapter(env.TWELVE_DATA_API_KEY, cache);
+    const dailyCap = Number(env.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
+    const minuteCap = Number(env.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    return new TwelveDataAdapter(env.TWELVE_DATA_API_KEY, cache, fetchImpl, dailyCap, minuteCap);
   }
   if (env.EODHD_API_KEY && (env.ENVIRONMENT !== 'production' || env.ALLOW_EODHD_ENTERPRISE === 'true')) {
-    return new EodhdAdapter(env.EODHD_API_KEY, env.ENVIRONMENT, env.ALLOW_EODHD_ENTERPRISE === 'true');
+    return new EodhdAdapter(env.EODHD_API_KEY, env.ENVIRONMENT, env.ALLOW_EODHD_ENTERPRISE === 'true', fetchImpl);
   }
   return new MockMarketDataAdapter(cache);
 }

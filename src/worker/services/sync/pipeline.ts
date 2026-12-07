@@ -16,7 +16,13 @@ import { ValuePrismRepository } from '@/worker/db/repository';
 import { createCacheStore, type CacheStore } from '@/worker/lib/cache';
 import { logStructured } from '@/worker/lib/logger';
 import { fetchEcbFxRates } from '@/worker/services/fx/frankfurter';
-import { createMarketDataProvider } from '@/worker/services/market-data';
+import {
+  createMarketDataProvider,
+  DEFAULT_TWELVE_DATA_DAILY_CAP,
+  DEFAULT_TWELVE_DATA_MINUTE_CAP,
+  isExchangePlanRestricted,
+  readMarketDataQuota,
+} from '@/worker/services/market-data';
 import { fetchMarketauxNews, type MarketauxSanitizedItem } from '@/worker/services/news/marketauxAdapter';
 import { fetchJapanEdinetDocuments } from '@/worker/services/filings/japanEdinetAdapter';
 import { fetchUniverseSecFilings, SecRateLimiter } from '@/worker/services/filings/secEdgarAdapter';
@@ -28,6 +34,11 @@ import {
   parseAndFilterEtfHoldingsCsv,
   type IngestedEtfHolding,
 } from '@/worker/services/universe/etfHoldingsIngestor';
+import {
+  fetchLatestSecNportHoldings,
+  normalizeNportIssuerName,
+  US_ANCHOR_ETF_NPORT_SPECS,
+} from '@/worker/services/universe/secNportAdapter';
 import { resolveOpenFigiBatch } from '@/worker/services/universe/openFigiResolver';
 import { createGeminiClients, getGeminiMode, isGeminiEnabled, type GeminiClients } from '@/worker/services/gemini/client';
 import { evaluateNewsMateriality } from '@/worker/services/gemini/gate';
@@ -42,12 +53,15 @@ export interface SyncPipelineEnv {
   GEMINI_ENABLED?: string;
   GEMINI_API_KEY?: string;
   TWELVE_DATA_API_KEY?: string;
+  TWELVE_DATA_DAILY_CAP?: string;
+  TWELVE_DATA_MINUTE_CAP?: string;
   EODHD_API_KEY?: string;
   ALLOW_EODHD_ENTERPRISE?: string;
   MARKETAUX_API_KEY?: string;
   OPENFIGI_API_KEY?: string;
   SEC_EDGAR_USER_AGENT?: string;
   EDINET_API_KEY?: string;
+  ENABLE_LIVE_ETF_CSV?: string;
   ENVIRONMENT?: string;
 }
 
@@ -56,12 +70,14 @@ export interface SyncPipelineOptions {
   triggerSource: 'cron' | 'manual_api';
   stages?: SyncStage[];
   maxReportsRefresh?: number;
+  maxQuoteCredits?: number;
   fetchImpl?: typeof fetch;
   geminiClients?: GeminiClients | null;
   cacheOverride?: CacheStore;
   syntheticNewsBatch?: MarketauxSanitizedItem[];
   syntheticHoldingsCsvByEtf?: Record<string, string>;
   enableLiveEtfCsvFetch?: boolean;
+  updateExistingOnly?: boolean;
 }
 
 export const ALL_SYNC_STAGES: SyncStage[] = [
@@ -88,7 +104,7 @@ function mapEdinetDocCodeToCatalyst(docCode: string): RegulatoryFiling['catalyst
 export async function runDailyUniverseSync(options: SyncPipelineOptions): Promise<SyncRunRecord> {
   const startedAt = new Date().toISOString();
   const enabledStages = new Set<SyncStage>(options.stages && options.stages.length > 0 ? options.stages : ALL_SYNC_STAGES);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl: typeof fetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
   const cache = options.cacheOverride ?? createCacheStore(options.env.VALUE_PRISM_KV);
   const repo = new ValuePrismRepository(options.env.DB);
   const geminiEnabled = isGeminiEnabled(options.env);
@@ -113,198 +129,363 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
   let reportsRefreshed = 0;
   let allowlistRejected = 0;
 
-  // Stage 0: Anchor ETF Public Holdings CSV -> Allowlist Gate -> OpenFIGI -> D1 Upsert + FTS5 Rebuild
+  // Stage 0: Anchor ETF Holdings (SEC EDGAR Form N-PORT for US ETFs + iShares CSV w/ HTML guard)
   if (enabledStages.has('etf_holdings')) {
     const t0 = Date.now();
     try {
+      const shouldFetchLiveCsv =
+        options.enableLiveEtfCsvFetch ?? options.env.ENABLE_LIVE_ETF_CSV === 'true';
+      const updateExistingOnly = options.updateExistingOnly ?? true;
       const csvByEtf: Record<string, string> = { ...(options.syntheticHoldingsCsvByEtf ?? {}) };
-      if (options.enableLiveEtfCsvFetch && Object.keys(csvByEtf).length === 0) {
-        for (const [etfTicker, url] of Object.entries(ISHARES_PUBLIC_CSV_SOURCES)) {
+      const hasSyntheticCsv = Object.keys(csvByEtf).length > 0;
+      const liveErrors: string[] = [];
+
+      const [existingSecs, existingListings, existingHoldings] = await Promise.all([
+        repo.getAllSecurities(),
+        repo.getAllListings(),
+        repo.getAllHoldings(),
+      ]);
+
+      const secByIsin = new Map(existingSecs.map((s) => [s.isin.toUpperCase(), s]));
+      const secByCountryTicker = new Map<string, Security>();
+      const secByCountryNormName = new Map<string, Security>();
+      const primaryTickerBySec = new Map<string, string>();
+      for (const s of existingSecs) {
+        const norm = normalizeNportIssuerName(s.name);
+        if (norm) secByCountryNormName.set(`${s.countryCode.toUpperCase()}:${norm}`, s);
+      }
+      for (const l of existingListings) {
+        if (l.isPrimary || !primaryTickerBySec.has(l.securityId)) {
+          primaryTickerBySec.set(l.securityId, l.localTicker);
+        }
+        const sec = existingSecs.find((s) => s.id === l.securityId);
+        if (sec) {
+          secByCountryTicker.set(`${sec.countryCode.toUpperCase()}:${l.localTicker.toUpperCase()}`, sec);
+        }
+      }
+
+      let totalHoldingsUpserted = 0;
+      let totalDiffs = 0;
+      let skippedUnindexed = 0;
+      const nportSyncedEtfs: string[] = [];
+      const csvSyncedEtfs: string[] = [];
+
+      // 0A. SEC EDGAR Form N-PORT for 5 US-listed Anchor ETFs (VLUE, EFV, VTV, DFIV, AVDV)
+      if (!hasSyntheticCsv && options.env.SEC_EDGAR_USER_AGENT?.includes('@')) {
+        const secLimiter = new SecRateLimiter(8);
+        for (const spec of US_ANCHOR_ETF_NPORT_SPECS) {
           try {
-            csvByEtf[etfTicker] = await fetchEtfHoldingsCsv(url, fetchImpl, 5000);
-          } catch {
-            // Individual issuer CSV fetch failure degrades cleanly
+            const nport = await fetchLatestSecNportHoldings(spec, options.env.SEC_EDGAR_USER_AGENT, {
+              limiter: secLimiter,
+              fetchImpl,
+              cache,
+              timeoutMs: 15_000,
+            });
+            if (!nport || nport.holdings.length === 0) continue;
+            allowlistRejected += nport.allowlistRejected;
+
+            const matchedBySecId = new Map<string, { sec: Security; weightPct: number; marketValueUsd: number; sharesHeld: number }>();
+            for (const h of nport.holdings) {
+              const sec =
+                (h.isin ? secByIsin.get(h.isin.toUpperCase()) : undefined) ??
+                secByCountryNormName.get(`${h.countryCode.toUpperCase()}:${normalizeNportIssuerName(h.name)}`);
+              if (!sec) {
+                skippedUnindexed += 1;
+                continue;
+              }
+              const prev = matchedBySecId.get(sec.id);
+              if (prev) {
+                prev.weightPct = Number((prev.weightPct + h.weightPct).toFixed(4));
+                prev.marketValueUsd += h.marketValueUsd;
+                prev.sharesHeld += h.sharesHeld;
+              } else {
+                matchedBySecId.set(sec.id, {
+                  sec,
+                  weightPct: h.weightPct,
+                  marketValueUsd: h.marketValueUsd,
+                  sharesHeld: h.sharesHeld,
+                });
+              }
+            }
+
+            if (matchedBySecId.size === 0) continue;
+
+            const snapshots: EtfHoldingSnapshot[] = [];
+            const currentAsIngested: IngestedEtfHolding[] = [];
+            for (const { sec, weightPct, marketValueUsd, sharesHeld } of matchedBySecId.values()) {
+              snapshots.push({
+                id: `hold-${spec.ticker.toLowerCase()}-${sec.id}-${nport.repPdDate}`,
+                etfTicker: spec.ticker,
+                securityId: sec.id,
+                asOfDate: nport.repPdDate,
+                weightPct: Number(weightPct.toFixed(2)),
+                marketValueUsdMillions: Number((marketValueUsd / 1_000_000).toFixed(2)),
+                sharesHeld,
+              });
+              currentAsIngested.push({
+                etfTicker: spec.ticker,
+                ticker: primaryTickerBySec.get(sec.id) ?? '',
+                name: sec.name,
+                isin: sec.isin,
+                countryCode: sec.countryCode,
+                mic: 'XNYS',
+                assetClass: 'EQUITY',
+                weightPct: Number(weightPct.toFixed(2)),
+                marketValueUsd,
+                sharesHeld,
+              });
+            }
+
+            const prevForEtf: IngestedEtfHolding[] = existingHoldings
+              .filter((eh) => eh.etfTicker === spec.ticker)
+              .map((eh) => {
+                const s = existingSecs.find((x) => x.id === eh.securityId);
+                return {
+                  etfTicker: spec.ticker,
+                  ticker: primaryTickerBySec.get(eh.securityId) ?? '',
+                  name: s?.name ?? '',
+                  isin: s?.isin ?? '',
+                  countryCode: s?.countryCode ?? 'US',
+                  mic: 'XNYS',
+                  assetClass: 'EQUITY',
+                  weightPct: eh.weightPct,
+                  marketValueUsd: eh.marketValueUsdMillions * 1_000_000,
+                  sharesHeld: eh.sharesHeld,
+                };
+              })
+              .filter((x) => Boolean(x.isin));
+
+            const rawDiffs = detectRebalancingDiffs(spec.ticker, prevForEtf, currentAsIngested, 0.5);
+            const diffs: RebalancingDiff[] = rawDiffs
+              .map((d) => {
+                const s = secByIsin.get(d.isin.toUpperCase());
+                if (!s) return null;
+                return {
+                  id: `rebal-${spec.ticker.toLowerCase()}-${s.id}-${nport.repPdDate}`,
+                  etfTicker: spec.ticker,
+                  securityId: s.id,
+                  securityName: s.name,
+                  shareClassFigi: s.shareClassFigi,
+                  primaryTicker: d.ticker,
+                  detectedDate: nport.repPdDate,
+                  changeType: d.changeType,
+                  previousWeightPct: d.previousWeightPct,
+                  newWeightPct: d.newWeightPct,
+                  weightDeltaPct: d.weightDeltaPct,
+                  eventCycle: `SEC N-PORT (${nport.repPdDate})`,
+                };
+              })
+              .filter((x): x is RebalancingDiff => Boolean(x));
+
+            const up = await repo.upsertUniverseHoldingsSnapshot({
+              etfTicker: spec.ticker,
+              asOfDate: nport.repPdDate,
+              newSecurities: [],
+              newListings: [],
+              holdings: snapshots,
+              diffs,
+            });
+            totalHoldingsUpserted += up.holdingsUpserted;
+            totalDiffs += up.diffsInserted;
+            nportSyncedEtfs.push(`${spec.ticker}(${nport.repPdDate})`);
+          } catch (err) {
+            liveErrors.push(`N-PORT ${spec.ticker}: ${err instanceof Error ? err.message : 'fetch failed'}`);
+          }
+        }
+      }
+
+      // 0B. iShares CSV direct path (retained with HTML guard + existing-only fallback)
+      if (shouldFetchLiveCsv && !hasSyntheticCsv) {
+        const nportCovered = new Set(nportSyncedEtfs.map((s) => s.split('(')[0]));
+        for (const [etfTicker, url] of Object.entries(ISHARES_PUBLIC_CSV_SOURCES)) {
+          if (nportCovered.has(etfTicker)) continue;
+          try {
+            csvByEtf[etfTicker] = await fetchEtfHoldingsCsv(url, fetchImpl, 15_000);
+          } catch (err) {
+            liveErrors.push(`${etfTicker}: ${err instanceof Error ? err.message : 'fetch failed'}`);
           }
         }
       }
 
       const etfKeys = Object.keys(csvByEtf);
-      if (etfKeys.length === 0) {
+      const asOfDate = new Date().toISOString().slice(0, 10);
+
+      for (const etfTicker of etfKeys) {
+        const { holdings: parsed, audit } = parseAndFilterEtfHoldingsCsv(etfTicker, csvByEtf[etfTicker]);
+        allowlistRejected += audit.rejected;
+        if (parsed.length === 0) continue;
+
+        const unknownHoldings = updateExistingOnly
+          ? []
+          : parsed.filter(
+              (h) =>
+                !secByIsin.has(h.isin.toUpperCase()) &&
+                !secByCountryTicker.has(`${h.countryCode.toUpperCase()}:${h.ticker.toUpperCase()}`),
+            );
+        const figiByIsin = new Map<string, string>();
+        if (unknownHoldings.length > 0 && options.env.OPENFIGI_API_KEY) {
+          const resolved = await resolveOpenFigiBatch(
+            unknownHoldings.map((h) => ({ idType: 'ID_ISIN', idValue: h.isin, micCode: h.mic })),
+            { apiKey: options.env.OPENFIGI_API_KEY, fetchImpl },
+          );
+          for (const ent of resolved.entities) {
+            figiByIsin.set(ent.isin.toUpperCase(), ent.shareClassFigi);
+          }
+        }
+
+        const newSecurities: Security[] = [];
+        const newListings: ExchangeListing[] = [];
+        const snapshots: EtfHoldingSnapshot[] = [];
+
+        for (const h of parsed) {
+          const isinKey = h.isin.toUpperCase();
+          let sec =
+            secByIsin.get(isinKey) ??
+            secByCountryTicker.get(`${h.countryCode.toUpperCase()}:${h.ticker.toUpperCase()}`);
+          if (!sec) {
+            if (updateExistingOnly) {
+              skippedUnindexed += 1;
+              continue;
+            }
+            const secId = `sec-ing-${h.countryCode.toLowerCase()}-${h.ticker.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+            const shareClassFigi = figiByIsin.get(isinKey) ?? `FIGI-${isinKey.slice(0, 12)}`;
+            sec = {
+              id: secId,
+              shareClassFigi,
+              isin: isinKey,
+              name: h.name,
+              countryCode: h.countryCode,
+              region: getRegionForCountry(h.countryCode),
+              gicsSector: h.gicsSector ?? 'Industrials',
+              gicsIndustry: h.gicsSector ?? 'Developed Value Equity',
+              etfOverlapCount: 1,
+              valueStyleTags: classifyValueStyleTags([etfTicker]),
+              piotroskiFScore: 6,
+              piotroskiSignals: {
+                roaPositive: true,
+                cfoPositive: true,
+                roaImproving: true,
+                accrualQuality: true,
+                leverageDecreasing: true,
+                liquidityImproving: true,
+                noDilution: false,
+                grossMarginImproving: false,
+                assetTurnoverImproving: false,
+              },
+              fwdPe: 12.0,
+              pbRatio: 1.4,
+              evToCfo: 8.0,
+              fcfYieldPct: 6.5,
+              dividendYieldPct: 3.0,
+              buybackYieldPct: 1.5,
+              shareholderYieldPct: 4.5,
+              marketCapUsdBillions: Math.max(1.5, Number((h.marketValueUsd / 1_000_000_000).toFixed(2)) || 5.0),
+              dayChangePct: 0,
+              updatedAt: startedAt,
+            };
+            secByIsin.set(isinKey, sec);
+            newSecurities.push(sec);
+            newListings.push({
+              id: `lst-${secId}-${h.mic.toLowerCase()}`,
+              securityId: secId,
+              mic: h.mic,
+              exchangeName: h.mic,
+              localTicker: h.ticker,
+              currency: h.currency ?? 'USD',
+              ianaTimezone: 'UTC',
+              isPrimary: true,
+              delayType: 'DELAYED_15M',
+              lastPrice: h.price ?? 50,
+              dayChangePct: 0,
+            });
+          }
+
+          snapshots.push({
+            id: `hold-${etfTicker.toLowerCase()}-${sec.id}-${asOfDate}`,
+            etfTicker,
+            securityId: sec.id,
+            asOfDate,
+            weightPct: h.weightPct,
+            marketValueUsdMillions: Number((h.marketValueUsd / 1_000_000).toFixed(2)),
+            sharesHeld: h.sharesHeld,
+          });
+        }
+
+        const prevForEtf: IngestedEtfHolding[] = existingHoldings
+          .filter((eh) => eh.etfTicker === etfTicker)
+          .map((eh) => {
+            const s = existingSecs.find((x) => x.id === eh.securityId);
+            return {
+              etfTicker,
+              ticker: primaryTickerBySec.get(eh.securityId) ?? '',
+              name: s?.name ?? '',
+              isin: s?.isin ?? '',
+              countryCode: s?.countryCode ?? 'US',
+              mic: 'XNYS',
+              assetClass: 'EQUITY',
+              weightPct: eh.weightPct,
+              marketValueUsd: eh.marketValueUsdMillions * 1_000_000,
+              sharesHeld: eh.sharesHeld,
+            };
+          })
+          .filter((x) => Boolean(x.isin));
+
+        const rawDiffs = detectRebalancingDiffs(etfTicker, prevForEtf, parsed, 0.5);
+        const diffs: RebalancingDiff[] = rawDiffs
+          .map((d) => {
+            const s = secByIsin.get(d.isin.toUpperCase());
+            if (!s) return null;
+            return {
+              id: `rebal-${etfTicker.toLowerCase()}-${s.id}-${asOfDate}`,
+              etfTicker,
+              securityId: s.id,
+              securityName: s.name,
+              shareClassFigi: s.shareClassFigi,
+              primaryTicker: d.ticker,
+              detectedDate: asOfDate,
+              changeType: d.changeType,
+              previousWeightPct: d.previousWeightPct,
+              newWeightPct: d.newWeightPct,
+              weightDeltaPct: d.weightDeltaPct,
+              eventCycle: `${asOfDate} Holdings Sync`,
+            };
+          })
+          .filter((x): x is RebalancingDiff => Boolean(x));
+
+        const up = await repo.upsertUniverseHoldingsSnapshot({
+          etfTicker,
+          asOfDate,
+          newSecurities,
+          newListings,
+          holdings: snapshots,
+          diffs,
+        });
+        totalHoldingsUpserted += up.holdingsUpserted;
+        totalDiffs += up.diffsInserted;
+        csvSyncedEtfs.push(etfTicker);
+      }
+
+      if (totalHoldingsUpserted === 0) {
         const ftsCount = await repo.rebuildSearchIndex();
         stepSummary.push({
           stage: 'etf_holdings',
           status: 'fallback',
           count: ftsCount,
-          detail: `Verified ${ftsCount} developed securities in FTS5 search index (23 markets)`,
+          detail:
+            liveErrors.length > 0
+              ? `Live ETF holdings unavailable (${liveErrors.join('; ')}) — kept ${ftsCount} verified FTS5 securities`
+              : `Verified ${ftsCount} developed securities in FTS5 search index (23 markets)`,
           durationMs: Date.now() - t0,
         });
       } else {
-        const [existingSecs, existingListings, existingHoldings] = await Promise.all([
-          repo.getAllSecurities(),
-          repo.getAllListings(),
-          repo.getAllHoldings(),
-        ]);
-
-        const secByIsin = new Map(existingSecs.map((s) => [s.isin.toUpperCase(), s]));
-        const primaryTickerBySec = new Map<string, string>();
-        for (const l of existingListings) {
-          if (l.isPrimary || !primaryTickerBySec.has(l.securityId)) {
-            primaryTickerBySec.set(l.securityId, l.localTicker);
-          }
-        }
-
-        let totalHoldingsUpserted = 0;
-        let totalDiffs = 0;
-        const asOfDate = new Date().toISOString().slice(0, 10);
-
-        for (const etfTicker of etfKeys) {
-          const { holdings: parsed, audit } = parseAndFilterEtfHoldingsCsv(etfTicker, csvByEtf[etfTicker]);
-          allowlistRejected += audit.rejected;
-          if (parsed.length === 0) continue;
-
-          // Resolve unknown ISINs via OpenFIGI when key is present
-          const unknownHoldings = parsed.filter((h) => !secByIsin.has(h.isin.toUpperCase()));
-          const figiByIsin = new Map<string, string>();
-          if (unknownHoldings.length > 0 && options.env.OPENFIGI_API_KEY) {
-            const resolved = await resolveOpenFigiBatch(
-              unknownHoldings.map((h) => ({ idType: 'ID_ISIN', idValue: h.isin, micCode: h.mic })),
-              { apiKey: options.env.OPENFIGI_API_KEY, fetchImpl },
-            );
-            for (const ent of resolved.entities) {
-              figiByIsin.set(ent.isin.toUpperCase(), ent.shareClassFigi);
-            }
-          }
-
-          const newSecurities: Security[] = [];
-          const newListings: ExchangeListing[] = [];
-          const snapshots: EtfHoldingSnapshot[] = [];
-
-          for (const h of parsed) {
-            const isinKey = h.isin.toUpperCase();
-            let sec = secByIsin.get(isinKey);
-            if (!sec) {
-              const secId = `sec-ing-${h.countryCode.toLowerCase()}-${h.ticker.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-              const shareClassFigi = figiByIsin.get(isinKey) ?? `FIGI-${isinKey.slice(0, 12)}`;
-              sec = {
-                id: secId,
-                shareClassFigi,
-                isin: isinKey,
-                name: h.name,
-                countryCode: h.countryCode,
-                region: getRegionForCountry(h.countryCode),
-                gicsSector: h.gicsSector ?? 'Industrials',
-                gicsIndustry: h.gicsSector ?? 'Developed Value Equity',
-                etfOverlapCount: 1,
-                valueStyleTags: classifyValueStyleTags([etfTicker]),
-                piotroskiFScore: 6,
-                piotroskiSignals: {
-                  roaPositive: true,
-                  cfoPositive: true,
-                  roaImproving: true,
-                  accrualQuality: true,
-                  leverageDecreasing: true,
-                  liquidityImproving: true,
-                  noDilution: false,
-                  grossMarginImproving: false,
-                  assetTurnoverImproving: false,
-                },
-                fwdPe: 12.0,
-                pbRatio: 1.4,
-                evToCfo: 8.0,
-                fcfYieldPct: 6.5,
-                dividendYieldPct: 3.0,
-                buybackYieldPct: 1.5,
-                shareholderYieldPct: 4.5,
-                marketCapUsdBillions: Math.max(1.5, Number((h.marketValueUsd / 1_000_000_000).toFixed(2)) || 5.0),
-                dayChangePct: 0,
-                updatedAt: startedAt,
-              };
-              secByIsin.set(isinKey, sec);
-              newSecurities.push(sec);
-              newListings.push({
-                id: `lst-${secId}-${h.mic.toLowerCase()}`,
-                securityId: secId,
-                mic: h.mic,
-                exchangeName: h.mic,
-                localTicker: h.ticker,
-                currency: h.currency ?? 'USD',
-                ianaTimezone: 'UTC',
-                isPrimary: true,
-                delayType: 'DELAYED_15M',
-                lastPrice: h.price ?? 50,
-                dayChangePct: 0,
-              });
-            }
-
-            snapshots.push({
-              id: `hold-${etfTicker.toLowerCase()}-${sec.id}-${asOfDate}`,
-              etfTicker,
-              securityId: sec.id,
-              asOfDate,
-              weightPct: h.weightPct,
-              marketValueUsdMillions: Number((h.marketValueUsd / 1_000_000).toFixed(2)),
-              sharesHeld: h.sharesHeld,
-            });
-          }
-
-          const prevForEtf: IngestedEtfHolding[] = existingHoldings
-            .filter((eh) => eh.etfTicker === etfTicker)
-            .map((eh) => {
-              const s = existingSecs.find((x) => x.id === eh.securityId);
-              return {
-                etfTicker,
-                ticker: primaryTickerBySec.get(eh.securityId) ?? '',
-                name: s?.name ?? '',
-                isin: s?.isin ?? '',
-                countryCode: s?.countryCode ?? 'US',
-                mic: 'XNYS',
-                assetClass: 'EQUITY',
-                weightPct: eh.weightPct,
-                marketValueUsd: eh.marketValueUsdMillions * 1_000_000,
-                sharesHeld: eh.sharesHeld,
-              };
-            })
-            .filter((x) => Boolean(x.isin));
-
-          const rawDiffs = detectRebalancingDiffs(etfTicker, prevForEtf, parsed, 0.5);
-          const diffs: RebalancingDiff[] = rawDiffs
-            .map((d) => {
-              const s = secByIsin.get(d.isin.toUpperCase());
-              if (!s) return null;
-              return {
-                id: `rebal-${etfTicker.toLowerCase()}-${s.id}-${asOfDate}`,
-                etfTicker,
-                securityId: s.id,
-                securityName: s.name,
-                shareClassFigi: s.shareClassFigi,
-                primaryTicker: d.ticker,
-                detectedDate: asOfDate,
-                changeType: d.changeType,
-                previousWeightPct: d.previousWeightPct,
-                newWeightPct: d.newWeightPct,
-                weightDeltaPct: d.weightDeltaPct,
-                eventCycle: `${asOfDate} Holdings Sync`,
-              };
-            })
-            .filter((x): x is RebalancingDiff => Boolean(x));
-
-          const up = await repo.upsertUniverseHoldingsSnapshot({
-            etfTicker,
-            asOfDate,
-            newSecurities,
-            newListings,
-            holdings: snapshots,
-            diffs,
-          });
-          totalHoldingsUpserted += up.holdingsUpserted;
-          totalDiffs += up.diffsInserted;
-        }
-
+        const sources: string[] = [];
+        if (nportSyncedEtfs.length > 0) sources.push(`SEC N-PORT [${nportSyncedEtfs.join(', ')}]`);
+        if (csvSyncedEtfs.length > 0) sources.push(`CSV [${csvSyncedEtfs.join(', ')}]`);
         stepSummary.push({
           stage: 'etf_holdings',
           status: 'ok',
           count: totalHoldingsUpserted,
-          detail: `Ingested ${totalHoldingsUpserted} holdings across ${etfKeys.join(', ')}, detected ${totalDiffs} rebalancing diffs`,
+          detail: `Ingested ${totalHoldingsUpserted} holdings via ${sources.join(' + ')}, detected ${totalDiffs} diffs${skippedUnindexed > 0 ? ` (${skippedUnindexed} unindexed skipped in existing-only mode)` : ''}${liveErrors.length > 0 ? ` · fallback: ${liveErrors.join('; ')}` : ''}`,
           durationMs: Date.now() - t0,
         });
       }
@@ -350,36 +531,176 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
     }
   }
 
-  // Stage 2: Multi-Exchange Quotes Refresh (Twelve Data / Mock + KV fan-out)
+  // Stage 2: Multi-Exchange Quotes & Daily Bars Refresh (Credit-Safe Chunked Twelve Data / Mock)
   if (enabledStages.has('quotes')) {
     const t0 = Date.now();
     try {
-      const listings = await repo.getAllListings();
-      const provider = createMarketDataProvider(options.env, cache);
-      const updates: Array<{ mic: string; ticker: string; price: number; dayChangePct: number; updatedAt: string }> = [];
+      const [listings, etfs] = await Promise.all([repo.getAllListings(), repo.getAnchorEtfs()]);
+      const provider = createMarketDataProvider(options.env, cache, fetchImpl);
       const nowIso = new Date().toISOString();
 
-      for (const listing of listings) {
-        const quote = await provider.getQuote(listing.mic, listing.localTicker, true);
-        if (quote) {
-          updates.push({
-            mic: quote.mic,
-            ticker: quote.ticker,
-            price: quote.price,
-            dayChangePct: quote.dayChangePct,
-            updatedAt: nowIso,
-          });
-        }
-      }
+      if (provider.fetchDailySeriesAndQuote) {
+        const US_MICS = new Set(['XNYS', 'XNAS', 'ARCX', 'BATS']);
+        const US_ETFS = new Set(['VLUE', 'VTV', 'EFV', 'DFIV', 'AVDV']);
+        const maxCredits = Math.max(1, Math.min(20, options.maxQuoteCredits ?? DEFAULT_TWELVE_DATA_MINUTE_CAP));
 
-      quotesUpdated = await repo.updateListingQuotes(updates);
-      stepSummary.push({
-        stage: 'quotes',
-        status: provider.providerName === 'deterministic-mock' ? 'fallback' : 'ok',
-        count: quotesUpdated,
-        detail: `Provider: ${provider.providerName}`,
-        durationMs: Date.now() - t0,
-      });
+        type SyncTarget =
+          | { kind: 'etf'; key: string; symbol: string; mic: string; listingId: string }
+          | { kind: 'listing'; key: string; symbol: string; mic: string; listingId: string };
+
+        const queue: SyncTarget[] = [
+          // Priority 1: US-listed Anchor ETFs (covered on Twelve Data Basic free plan)
+          ...etfs
+            .filter((e) => US_ETFS.has(e.ticker))
+            .map((e) => ({
+              kind: 'etf' as const,
+              key: `etf:${e.ticker}`,
+              symbol: e.ticker,
+              mic: 'ARCX',
+              listingId: `etf-${e.ticker.toLowerCase()}`,
+            })),
+          // Priority 2: US equity & ADR listings (XNYS / XNAS / ARCX / BATS)
+          ...listings
+            .filter((l) => US_MICS.has(l.mic.toUpperCase()))
+            .map((l) => ({
+              kind: 'listing' as const,
+              key: `lst:${l.id}`,
+              symbol: l.localTicker,
+              mic: l.mic,
+              listingId: l.id,
+            })),
+          // Priority 3: Non-US ETFs & developed listings (automatically skipped if plan-restricted)
+          ...etfs
+            .filter((e) => !US_ETFS.has(e.ticker))
+            .map((e) => ({
+              kind: 'etf' as const,
+              key: `etf:${e.ticker}`,
+              symbol: e.ticker,
+              mic: 'XLON',
+              listingId: `etf-${e.ticker.toLowerCase()}`,
+            })),
+          ...listings
+            .filter((l) => !US_MICS.has(l.mic.toUpperCase()))
+            .map((l) => ({
+              kind: 'listing' as const,
+              key: `lst:${l.id}`,
+              symbol: l.localTicker,
+              mic: l.mic,
+              listingId: l.id,
+            })),
+        ];
+
+        const cursorRaw = await cache.get('sync:twelvedata:cursor');
+        let cursor = Number.parseInt(cursorRaw ?? '0', 10) || 0;
+        if (queue.length > 0) cursor = cursor % queue.length;
+
+        const listingUpdates: Array<{ mic: string; ticker: string; price: number; dayChangePct: number; updatedAt: string }> = [];
+        const etfUpdates: Array<{ ticker: string; priceUsd: number; dayChangePct: number; lastSyncedAt: string }> = [];
+        let attempted = 0;
+        let visited = 0;
+        let restrictedSkipped = 0;
+        let barsPersisted = 0;
+
+        while (attempted < maxCredits && visited < queue.length) {
+          const idx = (cursor + visited) % queue.length;
+          const target = queue[idx];
+          visited += 1;
+
+          if (await isExchangePlanRestricted(cache, target.mic)) {
+            restrictedSkipped += 1;
+            continue;
+          }
+
+          const backfillKey = `sync:twelvedata:backfilled:${target.key}`;
+          const alreadyBackfilled = (await cache.get(backfillKey)) === '1';
+          const outputsize = target.kind === 'etf' ? 5 : alreadyBackfilled ? 5 : 180;
+
+          const result = await provider.fetchDailySeriesAndQuote({
+            symbol: target.symbol,
+            mic: target.mic,
+            listingId: target.listingId,
+            outputsize,
+          });
+          attempted += 1;
+
+          if (!result) {
+            // Credit cap hit or transient failure — stop chunk cleanly
+            break;
+          }
+          if (result.planRestricted) {
+            restrictedSkipped += 1;
+            continue;
+          }
+
+          if (target.kind === 'etf') {
+            etfUpdates.push({
+              ticker: target.symbol,
+              priceUsd: result.price,
+              dayChangePct: result.dayChangePct,
+              lastSyncedAt: nowIso,
+            });
+          } else {
+            listingUpdates.push({
+              mic: target.mic,
+              ticker: target.symbol,
+              price: result.price,
+              dayChangePct: result.dayChangePct,
+              updatedAt: nowIso,
+            });
+            if (result.bars.length > 0) {
+              barsPersisted += alreadyBackfilled
+                ? await repo.upsertDailyBars(result.bars)
+                : await repo.replaceDailyBarsForListing(target.listingId, result.bars);
+              await cache.put(backfillKey, '1', 30 * 86_400);
+            }
+          }
+        }
+
+        if (queue.length > 0) {
+          await cache.put('sync:twelvedata:cursor', String((cursor + visited) % queue.length), 7 * 86_400);
+        }
+
+        const [lstCount, etfCount] = await Promise.all([
+          repo.updateListingQuotes(listingUpdates),
+          repo.updateAnchorEtfQuotes(etfUpdates),
+        ]);
+        quotesUpdated = lstCount + etfCount;
+
+        const dailyCap = Number(options.env.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
+        const minuteCap = Number(options.env.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+        const quota = await readMarketDataQuota(cache, dailyCap, minuteCap);
+
+        stepSummary.push({
+          stage: 'quotes',
+          status: quotesUpdated > 0 ? 'ok' : 'fallback',
+          count: quotesUpdated,
+          detail: `Provider: ${provider.providerName} · ${etfCount} ETFs, ${lstCount} listings, ${barsPersisted} bars · credits ${quota.dailyUsed}/${quota.dailyCap} day${restrictedSkipped > 0 ? ` (${restrictedSkipped} plan-skipped)` : ''}`,
+          durationMs: Date.now() - t0,
+        });
+      } else {
+        const updates: Array<{ mic: string; ticker: string; price: number; dayChangePct: number; updatedAt: string }> = [];
+        for (const listing of listings) {
+          const quote = await provider.getQuote(listing.mic, listing.localTicker, true);
+          if (quote) {
+            updates.push({
+              mic: quote.mic,
+              ticker: quote.ticker,
+              price: quote.price,
+              dayChangePct: quote.dayChangePct,
+              updatedAt: nowIso,
+            });
+          }
+        }
+
+        quotesUpdated = await repo.updateListingQuotes(updates);
+        stepSummary.push({
+          stage: 'quotes',
+          status: provider.providerName === 'deterministic-mock' ? 'fallback' : 'ok',
+          count: quotesUpdated,
+          detail: `Provider: ${provider.providerName}`,
+          durationMs: Date.now() - t0,
+        });
+      }
     } catch (err) {
       stepSummary.push({
         stage: 'quotes',
