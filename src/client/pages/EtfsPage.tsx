@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Grid3X3 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import { PortfolioXRayCard } from '@/client/components/etf/PortfolioXRayCard';
 import { formatMultiple, formatPct } from '@/shared/currency';
 import type { AnchorEtf, EtfPairOverlap, RebalancingDiff, Security } from '@/shared/types';
@@ -20,22 +21,20 @@ interface OverlapResponse {
 
 export function EtfsPage() {
   const { t } = useI18n();
-  const [data, setData] = useState<EtfsResponse | null>(null);
-  const [overlap, setOverlap] = useState<OverlapResponse | null>(null);
+  const [data, setData] = useState<EtfsResponse | null>(() => peekCachedJson<EtfsResponse>('/api/etfs'));
+  const [overlap, setOverlap] = useState<OverlapResponse | null>(() =>
+    peekCachedJson<OverlapResponse>('/api/etfs/overlap'),
+  );
   const [overlapMode, setOverlapMode] = useState<'weight' | 'count'>('weight');
   const [selectedPair, setSelectedPair] = useState<{ a: string; b: string }>({ a: 'IWVL', b: 'EFV' });
 
   useEffect(() => {
-    fetch('/api/etfs')
-      .then((r) => r.json() as Promise<EtfsResponse>)
+    cachedFetchJson<EtfsResponse>('/api/etfs')
       .then((d) => setData(d))
       .catch(() => {});
 
-    fetch('/api/etfs/overlap')
-      .then((r) => (r.ok ? (r.json() as Promise<OverlapResponse>) : null))
-      .then((d) => {
-        if (d) setOverlap(d);
-      })
+    cachedFetchJson<OverlapResponse>('/api/etfs/overlap')
+      .then((d) => setOverlap(d))
       .catch(() => {});
   }, []);
 

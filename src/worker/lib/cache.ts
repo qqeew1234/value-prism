@@ -49,6 +49,10 @@ export class InMemoryCacheStore implements CacheStore {
     await this.put(key, String(next), ttlSeconds);
     return next;
   }
+
+  clear(): void {
+    this.store.clear();
+  }
 }
 
 export function createCacheStore(kv?: KVNamespace): CacheStore {

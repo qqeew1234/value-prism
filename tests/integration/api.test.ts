@@ -419,6 +419,37 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     const missing2 = await cacheApp.request('/api/etfs/UNKNOWN');
     expect(missing2.status).toBe(404);
     expect(missing2.headers.get('x-cache')).not.toBe('HIT');
+
+    // Public bars and non-watchlist screener queries are cached with stale-while-revalidate.
+    const bars1 = await cacheApp.request('/api/stocks/BBG001S5V8V9/bars?range=6M');
+    expect(bars1.status).toBe(200);
+    expect(bars1.headers.get('x-cache')).toBe('MISS');
+    expect(bars1.headers.get('cache-control')).toContain('stale-while-revalidate');
+    const bars2 = await cacheApp.request('/api/stocks/BBG001S5V8V9/bars?range=6M');
+    expect(bars2.status).toBe(200);
+    expect(bars2.headers.get('x-cache')).toBe('HIT');
+    expect(bars2.headers.get('cache-control')).toContain('stale-while-revalidate');
+
+    const scr1 = await cacheApp.request('/api/screener?countries=GB');
+    expect(scr1.status).toBe(200);
+    expect(scr1.headers.get('x-cache')).toBe('MISS');
+    const scr2 = await cacheApp.request('/api/screener?countries=GB');
+    expect(scr2.status).toBe(200);
+    expect(scr2.headers.get('x-cache')).toBe('HIT');
+
+    // Watchlist-personalized screener queries stay uncached.
+    const wlScr1 = await cacheApp.request('/api/screener?watchlistOnly=true');
+    expect(wlScr1.status).toBe(200);
+    expect(wlScr1.headers.get('x-cache')).toBeNull();
+    const wlScr2 = await cacheApp.request('/api/screener?watchlistOnly=true');
+    expect(wlScr2.status).toBe(200);
+    expect(wlScr2.headers.get('x-cache')).toBeNull();
+
+    // /api/auth/me exposes geminiEnabled so frontend avoids calling /api/health on load.
+    const meRes = await cacheApp.request('/api/auth/me', undefined, { GEMINI_ENABLED: 'false' });
+    expect(meRes.status).toBe(200);
+    const meBody = (await meRes.json()) as { geminiEnabled: boolean };
+    expect(meBody.geminiEnabled).toBe(false);
   });
 
   it('GET /api/etfs/overlap and POST /api/etfs/xray return valid overlap matrix and look-through breakdowns', async () => {

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
+import { cachedFetchJson, invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
 import { ValuePrismChart } from '@/client/components/charts/ValuePrismChart';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { MarketDelayBadge } from '@/client/components/compliance/MarketDelayBadge';
@@ -69,8 +70,11 @@ export function StockWorkbenchPage() {
   const { t } = useI18n();
   const { watchlistFigis, toggleWatchlist } = useAuth();
 
-  const [detail, setDetail] = useState<StockDetailResponse | null>(null);
-  const [activeListingId, setActiveListingId] = useState<string>('');
+  const detailUrl = figi ? `/api/stocks/${encodeURIComponent(figi)}` : '';
+  const [detail, setDetail] = useState<StockDetailResponse | null>(() =>
+    detailUrl ? peekCachedJson<StockDetailResponse>(detailUrl) : null,
+  );
+  const [selectedListingId, setSelectedListingId] = useState<string>('');
   const [range, setRange] = useState<'1M' | '3M' | '6M' | '1Y'>('6M');
   const [bars, setBars] = useState<DailyBar[]>([]);
   const [markers, setMarkers] = useState<ChartEventMarker[]>([]);
@@ -91,6 +95,7 @@ export function StockWorkbenchPage() {
       if (res.ok) {
         const data = (await res.json()) as { audit: ValueTrapReport; geminiMode: string };
         setForensicAudit(data);
+        invalidateApiCache(`/api/stocks/${encodeURIComponent(figi)}`);
       }
     } finally {
       setRunningForensic(false);
@@ -99,36 +104,40 @@ export function StockWorkbenchPage() {
 
   useEffect(() => {
     if (!figi) return;
-    fetch(`/api/stocks/${encodeURIComponent(figi)}`)
-      .then((r) => r.json() as Promise<StockDetailResponse>)
+    const url = `/api/stocks/${encodeURIComponent(figi)}`;
+    setSelectedListingId('');
+    const cached = peekCachedJson<StockDetailResponse>(url);
+    if (cached) {
+      setDetail(cached);
+    }
+    let cancelled = false;
+    cachedFetchJson<StockDetailResponse>(url)
       .then((d) => {
-        setDetail(d);
-        const primary = d.listings.find((l) => l.isPrimary) ?? d.listings[0];
-        if (primary) setActiveListingId(primary.id);
+        if (!cancelled) setDetail(d);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [figi]);
 
   useEffect(() => {
-    if (!figi || !activeListingId) return;
-    const params = new URLSearchParams({
-      listingId: activeListingId,
-      range,
-    });
+    if (!figi) return;
+    const params = new URLSearchParams({ range });
+    if (selectedListingId) params.set('listingId', selectedListingId);
     if (selectedBenchmarkEtf) params.set('benchmarkEtf', selectedBenchmarkEtf);
-    fetch(`/api/stocks/${encodeURIComponent(figi)}/bars?${params.toString()}`)
-      .then(
-        (r) =>
-          r.json() as Promise<{
-            bars?: DailyBar[];
-            markers?: ChartEventMarker[];
-            sma20?: SmaPoint[];
-            sma50?: SmaPoint[];
-            range52w?: Range52W;
-            benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
-          }>,
-      )
+    const barsUrl = `/api/stocks/${encodeURIComponent(figi)}/bars?${params.toString()}`;
+    let cancelled = false;
+    cachedFetchJson<{
+      bars?: DailyBar[];
+      markers?: ChartEventMarker[];
+      sma20?: SmaPoint[];
+      sma50?: SmaPoint[];
+      range52w?: Range52W;
+      benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
+    }>(barsUrl)
       .then((d) => {
+        if (cancelled) return;
         setBars(d.bars ?? []);
         setMarkers(d.markers ?? []);
         setSma20(d.sma20 ?? []);
@@ -137,14 +146,19 @@ export function StockWorkbenchPage() {
         setBenchmarkSeries(d.benchmarkSeries ?? null);
       })
       .catch(() => {});
-  }, [figi, activeListingId, range, selectedBenchmarkEtf]);
+    return () => {
+      cancelled = true;
+    };
+  }, [figi, selectedListingId, range, selectedBenchmarkEtf]);
 
   if (!detail) {
     return <div className="h-96 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />;
   }
 
   const { security, listings, etfHoldings, valueTrapReport, sectorMedians, factorPercentiles, peers, news, filings, groundingQuota } = detail;
-  const activeListing = listings.find((l) => l.id === activeListingId) ?? listings[0];
+  const defaultPrimaryListing = listings.find((l) => l.isPrimary) ?? listings[0];
+  const activeListingId = selectedListingId || defaultPrimaryListing.id;
+  const activeListing = listings.find((l) => l.id === activeListingId) ?? defaultPrimaryListing;
   const gbpNorm = normalizeLondonPence(activeListing.lastPrice, activeListing.currency);
   const pos = activeListing.dayChangePct >= 0;
 
@@ -246,7 +260,7 @@ export function StockWorkbenchPage() {
                 <button
                   key={l.id}
                   type="button"
-                  onClick={() => setActiveListingId(l.id)}
+                  onClick={() => setSelectedListingId(l.id)}
                   className="px-2.5 py-1 rounded-md border text-xs font-mono-num font-semibold cursor-pointer"
                   style={{
                     background: l.id === activeListing.id ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',

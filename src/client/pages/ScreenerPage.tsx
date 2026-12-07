@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Download, RotateCcw, ArrowUpDown, Star, Copy, Check, GitCompareArrows, Sparkles } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
 import type { RegionGroup, ThesisStatus, ValueStyleTag } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
@@ -205,14 +206,33 @@ export function ScreenerPage() {
     params.set('offset', String(page * PAGE_SIZE));
     if (q.trim()) params.set('q', q.trim());
 
+    const url = `/api/screener?${params.toString()}`;
+    const cached = !watchlistOnly ? peekCachedJson<{ rows?: ScreenerRow[]; totalCount?: number }>(url) : null;
+    if (cached) {
+      setRows(cached.rows ?? []);
+      setTotalCount(cached.totalCount ?? (cached.rows?.length ?? 0));
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
     setLoading(true);
-    fetch(`/api/screener?${params.toString()}`)
-      .then((r) => r.json() as Promise<{ rows?: ScreenerRow[]; totalCount?: number }>)
+    const req = watchlistOnly
+      ? fetch(url).then((r) => r.json() as Promise<{ rows?: ScreenerRow[]; totalCount?: number }>)
+      : cachedFetchJson<{ rows?: ScreenerRow[]; totalCount?: number }>(url);
+    req
       .then((data) => {
+        if (cancelled) return;
         setRows(data.rows ?? []);
         setTotalCount(data.totalCount ?? (data.rows?.length ?? 0));
       })
-      .finally(() => setLoading(false));
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [
     selectedCountries,
     selectedRegions,

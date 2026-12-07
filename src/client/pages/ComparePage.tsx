@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Copy, Check, Plus, Search, X, XCircle } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import { CompareReturnChart, COMPARE_SERIES_COLORS } from '@/client/components/charts/CompareReturnChart';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
 import type { CompareSecurityItem, Security } from '@/shared/types';
@@ -67,12 +68,28 @@ export function ComparePage() {
 
   useEffect(() => {
     if (figis.length < 2) return;
+    const url = `/api/compare?figis=${encodeURIComponent(figis.join(','))}&range=${range}`;
+    const cached = peekCachedJson<{ items?: CompareSecurityItem[] }>(url);
+    if (cached) {
+      setItems(cached.items ?? []);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
     setLoading(true);
-    fetch(`/api/compare?figis=${encodeURIComponent(figis.join(','))}&range=${range}`)
-      .then((r) => (r.ok ? (r.json() as Promise<{ items?: CompareSecurityItem[] }>) : { items: [] }))
-      .then((data) => setItems(data.items ?? []))
-      .catch(() => setItems([]))
-      .finally(() => setLoading(false));
+    cachedFetchJson<{ items?: CompareSecurityItem[] }>(url)
+      .then((data) => {
+        if (!cancelled) setItems(data.items ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [figis, range]);
 
   useEffect(() => {

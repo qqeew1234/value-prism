@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, FileCheck2, Newspaper, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { cachedFetchJson, invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import type { FilingRegime, NewsEventCluster, RegulatoryFiling, SyncRunRecord } from '@/shared/types';
 
@@ -26,7 +27,9 @@ interface SyncStatusResponse {
 
 export function WirePage() {
   const { t } = useI18n();
-  const [data, setData] = useState<WireResponse>({ news: [], filings: [] });
+  const [data, setData] = useState<WireResponse>(
+    () => peekCachedJson<WireResponse>('/api/wire?') ?? { news: [], filings: [] },
+  );
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [regime, setRegime] = useState<'' | FilingRegime>('');
@@ -39,8 +42,7 @@ export function WirePage() {
     if (catalystType) params.set('catalystType', catalystType);
     if (q.trim()) params.set('q', q.trim());
 
-    fetch(`/api/wire?${params.toString()}`)
-      .then((r) => r.json() as Promise<WireResponse>)
+    cachedFetchJson<WireResponse>(`/api/wire?${params.toString()}`)
       .then((d) => setData(d))
       .catch(() => {});
   }, [regime, catalystType, q]);
@@ -69,6 +71,7 @@ export function WirePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ maxReportsRefresh: 3, updateExistingOnly: true }),
       });
+      invalidateApiCache();
       loadSyncStatus();
       loadWire();
     } finally {

@@ -349,6 +349,20 @@ export class ValuePrismRepository {
     return results.map((r) => this.mapDiffRow(r));
   }
 
+  async getRebalancingDiffsForSecurity(securityId: string): Promise<RebalancingDiff[]> {
+    if (!this.db) {
+      return SEED_REBALANCING_DIFFS.filter((d) => d.securityId === securityId).sort((a, b) =>
+        b.detectedDate.localeCompare(a.detectedDate),
+      );
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT * FROM rebalancing_diffs WHERE security_id = ? ORDER BY detected_date DESC')
+      .bind(securityId)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapDiffRow(r));
+  }
+
   async getNewsClusters(securityId?: string): Promise<NewsEventCluster[]> {
     if (!this.db) {
       return securityId ? SEED_NEWS_CLUSTERS.filter((c) => c.primarySecurityId === securityId) : SEED_NEWS_CLUSTERS;
@@ -618,18 +632,16 @@ export class ValuePrismRepository {
     range52w: Range52W;
     benchmarkSeries: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
   } | null> {
-    const [securities, listings, filings, news, diffs] = await Promise.all([
-      this.getAllSecurities(),
-      this.getAllListings(),
-      this.getFilings(),
-      this.getNewsClusters(),
-      this.getRebalancingDiffs(),
-    ]);
-
-    const sec = securities.find((s) => s.shareClassFigi === figi || s.id === figi);
+    const sec = await this.getSecurityByIdentifier(figi);
     if (!sec) return null;
 
-    const secListings = listings.filter((l) => l.securityId === sec.id);
+    const [secListings, filings, news, diffs] = await Promise.all([
+      this.getListingsForSecurity(sec.id),
+      this.getFilings(sec.id),
+      this.getNewsClusters(sec.id),
+      this.getRebalancingDiffsForSecurity(sec.id),
+    ]);
+
     const listing =
       (listingIdParam ? secListings.find((l) => l.id === listingIdParam) : undefined) ??
       secListings.find((l) => l.isPrimary) ??
@@ -651,8 +663,9 @@ export class ValuePrismRepository {
       const etfTicker = benchmarkEtf.trim().toUpperCase();
       const etfHoldings = (await this.getHoldingsForEtf(etfTicker)).slice(0, 12);
       if (etfHoldings.length > 0) {
+        const constituentListings = await this.getListingsForSecurities(etfHoldings.map((h) => h.securityId));
         const primaryBySec = new Map<string, ExchangeListing>();
-        for (const l of listings) {
+        for (const l of constituentListings) {
           if (l.isPrimary || !primaryBySec.has(l.securityId)) {
             primaryBySec.set(l.securityId, l);
           }

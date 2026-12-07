@@ -17,24 +17,40 @@ export interface FxRatesSnapshot {
   rates: Record<string, number>;
 }
 
+const FX_ISOLATE_TTL_MS = 5 * 60 * 1000;
+let memoizedFx: { expiresAt: number; value: FxRatesSnapshot } | null = null;
+
 /**
  * Fetches official ECB daily reference rates via Frankfurter API v2 (?providers=ecb pinned).
- * Caches in Cloudflare KV (6h) and gracefully falls back to seeded ECB rates offline.
+ * Caches in isolate memory (5m) + Cloudflare KV (6h) and gracefully falls back to seeded ECB rates offline.
  */
 export async function fetchEcbFxRates(
   cache?: CacheStore,
   fetchImpl: typeof fetch = fetch,
 ): Promise<FxRatesSnapshot> {
+  const useDefaultFetch = fetchImpl === fetch;
+  if (useDefaultFetch && memoizedFx && Date.now() < memoizedFx.expiresAt) {
+    return memoizedFx.value;
+  }
+
   const cacheKey = 'fx:ecb:USD:latest';
   if (cache) {
     const cached = await cache.get(cacheKey);
     if (cached) {
-      return JSON.parse(cached) as FxRatesSnapshot;
+      const parsed = JSON.parse(cached) as FxRatesSnapshot;
+      if (useDefaultFetch) {
+        memoizedFx = { expiresAt: Date.now() + FX_ISOLATE_TTL_MS, value: parsed };
+      }
+      return parsed;
     }
   }
 
   try {
-    const res = await fetchImpl(buildFrankfurterEcbUrl('USD'));
+    const init: RequestInit | undefined =
+      useDefaultFetch && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { signal: AbortSignal.timeout(3000) }
+        : undefined;
+    const res = await fetchImpl(buildFrankfurterEcbUrl('USD'), init);
     if (!res.ok) {
       throw new Error(`Frankfurter ECB HTTP ${res.status}`);
     }
@@ -67,13 +83,20 @@ export async function fetchEcbFxRates(
     if (cache) {
       await cache.put(cacheKey, JSON.stringify(snapshot), 21600);
     }
+    if (useDefaultFetch) {
+      memoizedFx = { expiresAt: Date.now() + FX_ISOLATE_TTL_MS, value: snapshot };
+    }
     return snapshot;
   } catch {
-    return {
+    const fallback: FxRatesSnapshot = {
       baseCurrency: 'USD',
       provider: 'ecb',
       asOfDate: SEED_AS_OF_DATE,
       rates: { ...SEED_ECB_RATE_MAP },
     };
+    if (useDefaultFetch) {
+      memoizedFx = { expiresAt: Date.now() + 60_000, value: fallback };
+    }
+    return fallback;
   }
 }

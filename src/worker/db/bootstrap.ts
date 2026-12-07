@@ -159,11 +159,45 @@ export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {
   return secRows.length;
 }
 
+const dbReadyPromises = new WeakMap<D1Database, Promise<void>>();
+const verifiedBarListings = new WeakMap<D1Database, Set<string>>();
+
 /**
  * Idempotently ensures D1 tables exist and seeds Value Prism reference fixtures if empty.
- * Avoids module-level mutable request state; uses fast COUNT(*) check on D1.
+ * Memoized per D1Database binding per Worker isolate and uses a single fast-path COUNT query
+ * so migrated production databases never run 22 DDL statements at request time.
  */
-export async function ensureDatabaseReady(db: D1Database): Promise<void> {
+export function ensureDatabaseReady(db: D1Database): Promise<void> {
+  const existingPromise = dbReadyPromises.get(db);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const initPromise = runEnsureDatabaseReady(db).catch((err) => {
+    dbReadyPromises.delete(db);
+    throw err;
+  });
+  dbReadyPromises.set(db, initPromise);
+  return initPromise;
+}
+
+async function runEnsureDatabaseReady(db: D1Database): Promise<void> {
+  try {
+    const counts = await db
+      .prepare(
+        'SELECT (SELECT COUNT(*) FROM securities) AS sec_cnt, (SELECT COUNT(*) FROM securities_fts) AS fts_cnt',
+      )
+      .first<{ sec_cnt: number; fts_cnt: number }>();
+    if (counts && counts.sec_cnt >= SEED_SECURITIES.length) {
+      if (!counts.fts_cnt || counts.fts_cnt < counts.sec_cnt) {
+        await rebuildFtsSearchIndex(db);
+      }
+      return;
+    }
+  } catch {
+    // Tables not initialized yet — fall through to DDL + seed
+  }
+
   await db.batch(INIT_STATEMENTS.map((sql) => db.prepare(sql)));
 
   const existing = await db.prepare('SELECT COUNT(*) as cnt FROM securities').first<{ cnt: number }>();
@@ -350,12 +384,24 @@ export async function ensureDatabaseReady(db: D1Database): Promise<void> {
  * keeping initial bootstrap ultra-fast while persisting bars in D1.
  */
 export async function ensureBarsForListing(db: D1Database, listingId: string): Promise<void> {
+  let verified = verifiedBarListings.get(db);
+  if (verified?.has(listingId)) {
+    return;
+  }
+
   const existing = await db
     .prepare('SELECT COUNT(*) as cnt FROM daily_bars WHERE listing_id = ?')
     .bind(listingId)
     .first<{ cnt: number }>();
 
-  if (existing && existing.cnt >= 100) return;
+  if (existing && existing.cnt >= 100) {
+    if (!verified) {
+      verified = new Set<string>();
+      verifiedBarListings.set(db, verified);
+    }
+    verified.add(listingId);
+    return;
+  }
 
   const listing = SEED_LISTINGS.find((l) => l.id === listingId);
   if (!listing) return;
@@ -373,4 +419,10 @@ export async function ensureBarsForListing(db: D1Database, listingId: string): P
   for (let i = 0; i < stmts.length; i += 60) {
     await db.batch(stmts.slice(i, i + 60));
   }
+
+  if (!verified) {
+    verified = new Set<string>();
+    verifiedBarListings.set(db, verified);
+  }
+  verified.add(listingId);
 }

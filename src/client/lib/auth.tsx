@@ -43,26 +43,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshAuth = useCallback(async () => {
     try {
-      const [meRes, wlRes, healthRes] = await Promise.all([
-        fetch('/api/auth/me'),
-        fetch('/api/watchlist'),
-        fetch('/api/health'),
-      ]);
+      const meRes = await fetch('/api/auth/me');
       const me = (await meRes.json()) as {
         authenticated?: boolean;
         user?: AuthUser | null;
         dailyCopilotLimit?: number;
         dailyCopilotUsed?: number;
+        geminiEnabled?: boolean;
       };
-      const wl = (await wlRes.json()) as { figis?: string[] };
-      const health = (await healthRes.json()) as { geminiEnabled?: boolean };
 
-      setAuthenticated(Boolean(me.authenticated));
+      const isAuthed = Boolean(me.authenticated);
+      setAuthenticated(isAuthed);
       setUser(me.user ?? null);
       setDailyCopilotLimit(me.dailyCopilotLimit ?? 0);
       setDailyCopilotUsed(me.dailyCopilotUsed ?? 0);
-      setWatchlistFigis(new Set(wl.figis ?? []));
-      setGeminiEnabled(Boolean(health.geminiEnabled));
+      setGeminiEnabled(Boolean(me.geminiEnabled));
+
+      if (isAuthed) {
+        const wlRes = await fetch('/api/watchlist');
+        const wl = (await wlRes.json()) as { figis?: string[] };
+        setWatchlistFigis(new Set(wl.figis ?? []));
+      } else {
+        setWatchlistFigis(new Set());
+      }
     } catch {
       // ignore initial offline errors
     }

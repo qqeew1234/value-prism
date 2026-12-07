@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Filter, Globe2, TrendingUp, TrendingDown, FileText, ArrowRightLeft } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import { ValueTreemap } from '@/client/components/charts/ValueTreemap';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { formatMultiple, formatPct } from '@/shared/currency';
@@ -35,12 +36,11 @@ const CATALYST_FILTERS: Array<{ id: 'all' | CatalystType; label: string }> = [
 
 export function PulsePage() {
   const { t } = useI18n();
-  const [data, setData] = useState<PulseResponse | null>(null);
+  const [data, setData] = useState<PulseResponse | null>(() => peekCachedJson<PulseResponse>('/api/pulse'));
   const [catalystFilter, setCatalystFilter] = useState<'all' | CatalystType>('all');
 
   useEffect(() => {
-    fetch('/api/pulse')
-      .then((r) => r.json() as Promise<PulseResponse>)
+    cachedFetchJson<PulseResponse>('/api/pulse')
       .then((d) => setData(d))
       .catch(() => {});
   }, []);

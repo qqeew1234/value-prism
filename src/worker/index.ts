@@ -11,7 +11,7 @@ import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/s
 import { buildSecurityHeaders } from '@/shared/securityHeaders';
 import type { RegionGroup, ThesisStatus, ValueStyleTag } from '@/shared/types';
 import { ValuePrismRepository } from './db/repository';
-import { createCacheStore, InMemoryCacheStore, type CacheStore } from './lib/cache';
+import { createCacheStore, InMemoryCacheStore } from './lib/cache';
 import { logStructured } from './lib/logger';
 import {
   extractSessionCookie,
@@ -247,15 +247,16 @@ function applySecurityHeaders(c: Context<{ Bindings: Env }>, target?: Headers): 
   }
 }
 
-const HTTP_CACHE_TTL_SECONDS = 60;
+const HTTP_CACHE_TTL_SECONDS = 300;
+const L1_HTTP_CACHE_TTL_SECONDS = 60;
+const PUBLIC_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
 
 /**
- * Public, user-independent read paths eligible for the short-lived HTTP response cache.
- * Deliberately excludes: /api/health (live audit), /api/screener (watchlist-personalized +
- * FX-converted rows), /api/auth/* and /api/watchlist (per-user), /api/copilot (SSE, POST),
- * /api/stocks/:figi/bars (market-data fan-out), and all non-GET mutations/forensic audits.
+ * Public, user-independent read paths eligible for multi-tier HTTP response caching.
+ * Deliberately excludes: /api/health (live audit), /api/screener?watchlistOnly=true (per-user),
+ * /api/auth/* and /api/watchlist* (per-user), /api/copilot (SSE, POST), /api/sync/*, and all mutations.
  */
-function isCacheableReadPath(path: string): boolean {
+function isCacheableReadPath(path: string, url: URL): boolean {
   if (
     path === '/api/pulse' ||
     path === '/api/etfs' ||
@@ -265,9 +266,13 @@ function isCacheableReadPath(path: string): boolean {
   ) {
     return true;
   }
+  if (path === '/api/screener') {
+    const wl = url.searchParams.get('watchlistOnly');
+    return wl !== 'true' && wl !== '1';
+  }
   if (path.startsWith('/api/etfs/')) return true;
   if (path.startsWith('/api/stocks/')) {
-    return !path.endsWith('/bars') && !path.endsWith('/forensic-audit');
+    return !path.endsWith('/forensic-audit');
   }
   return false;
 }
@@ -283,33 +288,47 @@ export function createApp() {
     applySecurityHeaders(c);
   });
 
-  // Short-lived (60s) cache for public read endpoints, backed by KV when bound and by an
-  // isolate-local in-memory store otherwise. Only successful JSON GET responses are stored;
-  // errors and personalized/mutating routes never enter the cache.
-  const fallbackHttpCache = new InMemoryCacheStore();
-  const resolveHttpCache = (env?: Env): CacheStore =>
-    env?.VALUE_PRISM_KV ? createCacheStore(env.VALUE_PRISM_KV) : fallbackHttpCache;
+  // Multi-tier cache for public read endpoints:
+  // L1 isolate-local memory (60s) -> L2 Cloudflare KV (300s when bound) + browser/edge Cache-Control.
+  // Only successful JSON GET responses are stored; errors and personalized/mutating routes never enter.
+  const l1HttpCache = new InMemoryCacheStore();
 
   app.use('/api/*', async (c, next) => {
-    if (c.req.method !== 'GET' || !isCacheableReadPath(c.req.path) || c.req.header('authorization')) {
+    const url = new URL(c.req.url);
+    if (c.req.method !== 'GET' || !isCacheableReadPath(c.req.path, url) || c.req.header('authorization')) {
       await next();
       return;
     }
-    const cache = resolveHttpCache(c.env);
-    const url = new URL(c.req.url);
     const cacheKey = `http-cache:${url.pathname}${url.search}`;
 
-    const cached = await cache.get(cacheKey);
+    let cached = await l1HttpCache.get(cacheKey);
+    if (cached === null && c.env?.VALUE_PRISM_KV) {
+      const kvCache = createCacheStore(c.env.VALUE_PRISM_KV);
+      cached = await kvCache.get(cacheKey);
+      if (cached !== null) {
+        await l1HttpCache.put(cacheKey, cached, L1_HTTP_CACHE_TTL_SECONDS);
+      }
+    }
+
     if (cached !== null) {
-      return c.body(cached, 200, { 'Content-Type': 'application/json', 'X-Cache': 'HIT' });
+      return c.body(cached, 200, {
+        'Content-Type': 'application/json',
+        'X-Cache': 'HIT',
+        'Cache-Control': PUBLIC_CACHE_CONTROL,
+      });
     }
 
     await next();
     if (c.res.status === 200 && (c.res.headers.get('content-type') ?? '').includes('application/json')) {
       try {
         const body = await c.res.clone().text();
-        await cache.put(cacheKey, body, HTTP_CACHE_TTL_SECONDS);
+        await l1HttpCache.put(cacheKey, body, L1_HTTP_CACHE_TTL_SECONDS);
+        if (c.env?.VALUE_PRISM_KV) {
+          const kvCache = createCacheStore(c.env.VALUE_PRISM_KV);
+          await kvCache.put(cacheKey, body, HTTP_CACHE_TTL_SECONDS);
+        }
         c.res.headers.set('X-Cache', 'MISS');
+        c.res.headers.set('Cache-Control', PUBLIC_CACHE_CONTROL);
       } catch {
         // Cache writes are best-effort; a failed put must never fail the response.
       }
@@ -684,9 +703,16 @@ export function createApp() {
   });
 
   app.get('/api/auth/me', async (c) => {
+    const geminiEnabled = isGeminiEnabled(c.env);
     const user = await getAuthenticatedUser(c);
     if (!user) {
-      return c.json({ authenticated: false, user: null, dailyCopilotLimit: 0, dailyCopilotUsed: 0 });
+      return c.json({
+        authenticated: false,
+        user: null,
+        dailyCopilotLimit: 0,
+        dailyCopilotUsed: 0,
+        geminiEnabled,
+      });
     }
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const ymd = new Date().toISOString().slice(0, 10);
@@ -696,6 +722,7 @@ export function createApp() {
       user,
       dailyCopilotLimit: getDailyCopilotLimit(user.tier),
       dailyCopilotUsed: used,
+      geminiEnabled,
     });
   });
 
@@ -843,16 +870,23 @@ export function createApp() {
       return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
     }
 
-    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, securities, allUniverse] = await Promise.all([
-      repo.getListingsForSecurity(security.id),
-      repo.getHoldingsForSecurity(security.id),
-      repo.getValueTrapReport(security.id),
-      repo.getNewsClusters(security.id),
-      repo.getFilings(security.id),
-      fetchEcbFxRates(cache),
-      repo.getSecuritiesBySector(security.gicsSector),
-      repo.getAllSecurities(),
-    ]);
+    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
+    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
+
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, allUniverse, groundingQuota] =
+      await Promise.all([
+        repo.getListingsForSecurity(security.id),
+        repo.getHoldingsForSecurity(security.id),
+        repo.getValueTrapReport(security.id),
+        repo.getNewsClusters(security.id),
+        repo.getFilings(security.id),
+        fetchEcbFxRates(cache),
+        repo.getAllSecurities(),
+        readGroundingQuota(cache, monthlyCap, dailyCap),
+      ]);
+    const securities = allUniverse
+      .filter((s) => s.gicsSector === security.gicsSector)
+      .sort((a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions);
     const peerIds = securities.map((p) => p.id);
     const [listings, reports] = await Promise.all([
       repo.getListingsForSecurities(peerIds),
@@ -890,10 +924,6 @@ export function createApp() {
       fcfYieldPct: median(sectorPeers.map((p) => p.fcfYieldPct)),
       shareholderYieldPct: median(sectorPeers.map((p) => p.shareholderYieldPct)),
     };
-
-    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
-    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-    const groundingQuota = await readGroundingQuota(cache, monthlyCap, dailyCap);
 
     const factorPercentiles = computeFactorPercentiles(security, securities, allUniverse);
 
@@ -947,6 +977,7 @@ export function createApp() {
 
     const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
     await repo.saveForensicAudit(audit);
+    l1HttpCache.clear();
 
     return c.json({
       geminiEnabled,
@@ -1152,6 +1183,7 @@ export function createApp() {
       enableLiveEtfCsvFetch: parsed.data.enableLiveEtfCsvFetch,
       updateExistingOnly: parsed.data.updateExistingOnly,
     });
+    l1HttpCache.clear();
 
     return c.json(result);
   });
@@ -1197,6 +1229,7 @@ export function createApp() {
       enableLiveEtfCsvFetch: false,
       updateExistingOnly: parsed.data.updateExistingOnly,
     });
+    l1HttpCache.clear();
 
     return c.json(result);
   });

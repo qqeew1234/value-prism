@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, SlidersHorizontal, Layers, Globe2, RefreshCw } from 'lucide-react';
 import { formatMultiple, formatPct } from '@/shared/currency';
 import { useI18n } from '@/client/lib/i18n';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import type { AnchorEtf, ExchangeListing, RebalancingDiff, Security, ThesisStatus } from '@/shared/types';
 
 interface EtfHoldingRow extends Security {
@@ -33,20 +34,29 @@ function thesisPill(status: ThesisStatus, t: (key: string) => string) {
 export function EtfDetailPage() {
   const { t } = useI18n();
   const { ticker } = useParams<{ ticker: string }>();
-  const [data, setData] = useState<EtfDetailResponse | null>(null);
+  const url = ticker ? `/api/etfs/${encodeURIComponent(ticker)}` : '';
+  const [data, setData] = useState<EtfDetailResponse | null>(() =>
+    url ? peekCachedJson<EtfDetailResponse>(url) : null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!ticker) return;
-    setData(null);
+    const reqUrl = `/api/etfs/${encodeURIComponent(ticker)}`;
+    const cached = peekCachedJson<EtfDetailResponse>(reqUrl);
+    setData(cached);
     setError(null);
-    fetch(`/api/etfs/${encodeURIComponent(ticker)}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`ETF not found: ${ticker}`);
-        return (await r.json()) as EtfDetailResponse;
+    let cancelled = false;
+    cachedFetchJson<EtfDetailResponse>(reqUrl)
+      .then((d) => {
+        if (!cancelled) setData(d);
       })
-      .then((d) => setData(d))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Failed to load ETF'));
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : `ETF not found: ${ticker}`);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [ticker]);
 
   if (error) {

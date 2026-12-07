@@ -18,6 +18,7 @@ import {
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
+import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
 import {
   PUBLISHER_EXCLUSION_DISCLAIMER,
   TRADINGVIEW_ATTRIBUTION_URL,
@@ -41,7 +42,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { authenticated, user, geminiEnabled, signInAsTier, signOut } = useAuth();
   const navigate = useNavigate();
 
-  const [etfs, setEtfs] = useState<AnchorEtf[]>([]);
+  const [etfs, setEtfs] = useState<AnchorEtf[]>(() => peekCachedJson<{ etfs?: AnchorEtf[] }>('/api/pulse')?.etfs ?? []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRows, setSearchRows] = useState<QuickSearchRow[]>([]);
@@ -49,8 +50,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
 
   useEffect(() => {
-    fetch('/api/pulse')
-      .then((r) => r.json() as Promise<{ etfs?: AnchorEtf[] }>)
+    cachedFetchJson<{ etfs?: AnchorEtf[] }>('/api/pulse')
       .then((data) => {
         if (data.etfs) setEtfs(data.etfs);
       })
