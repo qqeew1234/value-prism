@@ -335,6 +335,141 @@ export class ValuePrismRepository {
     return results.map((r) => this.mapHoldingRow(r));
   }
 
+  /** Slim ribbon payload for the 7-anchor ticker strip (avoids shipping the full pulse bundle). */
+  async getAnchorEtfRibbon(): Promise<
+    Array<Pick<AnchorEtf, 'ticker' | 'name' | 'priceUsd' | 'dayChangePct' | 'weightedPe'>>
+  > {
+    if (!this.db) {
+      return SEED_ANCHOR_ETFS.map((e) => ({
+        ticker: e.ticker,
+        name: e.name,
+        priceUsd: e.priceUsd,
+        dayChangePct: e.dayChangePct,
+        weightedPe: e.weightedPe,
+      }));
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT ticker, name, price_usd, day_change_pct, weighted_pe FROM anchor_etfs ORDER BY aum_billions_usd DESC')
+      .all<Record<string, unknown>>();
+    return results.map((r) => ({
+      ticker: String(r.ticker),
+      name: String(r.name),
+      priceUsd: Number(r.price_usd),
+      dayChangePct: Number(r.day_change_pct),
+      weightedPe: Number(r.weighted_pe),
+    }));
+  }
+
+  /** Per-ETF GICS sector weights (SQL GROUP BY in D1; identical math over seed rows without a DB). */
+  async getEtfSectorBreakdown(): Promise<Record<string, Array<{ sector: string; weightPct: number }>>> {
+    if (!this.db) {
+      const secMap = new Map(SEED_SECURITIES.map((s) => [s.id, s]));
+      const byEtf = new Map<string, Map<string, number>>();
+      const totals = new Map<string, number>();
+      for (const h of SEED_HOLDINGS) {
+        const sec = secMap.get(h.securityId);
+        if (!sec) continue;
+        const sectors = byEtf.get(h.etfTicker) ?? new Map<string, number>();
+        sectors.set(sec.gicsSector, (sectors.get(sec.gicsSector) ?? 0) + h.weightPct);
+        byEtf.set(h.etfTicker, sectors);
+        totals.set(h.etfTicker, (totals.get(h.etfTicker) ?? 0) + h.weightPct);
+      }
+      const out: Record<string, Array<{ sector: string; weightPct: number }>> = {};
+      for (const [ticker, sectors] of byEtf) {
+        const total = totals.get(ticker) ?? 0;
+        out[ticker] = Array.from(sectors.entries())
+          .map(([sector, w]) => ({
+            sector,
+            weightPct: total > 0 ? Number(((w / total) * 100).toFixed(1)) : 0,
+          }))
+          .sort((a, b) => b.weightPct - a.weightPct);
+      }
+      return out;
+    }
+    await this.init();
+    const [grouped, totals] = await Promise.all([
+      this.db
+        .prepare(
+          `SELECT h.etf_ticker AS etf_ticker, s.gics_sector AS sector, SUM(h.weight_pct) AS weight_sum
+           FROM etf_holding_snapshots h
+           JOIN securities s ON s.id = h.security_id
+           GROUP BY h.etf_ticker, s.gics_sector`,
+        )
+        .all<Record<string, unknown>>(),
+      this.db
+        .prepare('SELECT etf_ticker, SUM(weight_pct) AS total_weight FROM etf_holding_snapshots GROUP BY etf_ticker')
+        .all<Record<string, unknown>>(),
+    ]);
+    const totalByEtf = new Map(totals.results.map((r) => [String(r.etf_ticker), Number(r.total_weight)]));
+    const out: Record<string, Array<{ sector: string; weightPct: number }>> = {};
+    for (const r of grouped.results) {
+      const ticker = String(r.etf_ticker);
+      const weightSum = Number(r.weight_sum);
+      const total = totalByEtf.get(ticker) ?? 0;
+      (out[ticker] ??= []).push({
+        sector: String(r.sector),
+        weightPct: total > 0 ? Number(((weightSum / total) * 100).toFixed(1)) : 0,
+      });
+    }
+    for (const rows of Object.values(out)) rows.sort((a, b) => b.weightPct - a.weightPct);
+    return out;
+  }
+
+  /** Indexed holdings count per anchor ETF ticker. */
+  async getEtfHoldingsCounts(): Promise<Record<string, number>> {
+    if (!this.db) {
+      const counts: Record<string, number> = {};
+      for (const h of SEED_HOLDINGS) counts[h.etfTicker] = (counts[h.etfTicker] ?? 0) + 1;
+      return counts;
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare('SELECT etf_ticker, COUNT(*) AS cnt FROM etf_holding_snapshots GROUP BY etf_ticker')
+      .all<Record<string, unknown>>();
+    const counts: Record<string, number> = {};
+    for (const r of results) counts[String(r.etf_ticker)] = Number(r.cnt);
+    return counts;
+  }
+
+  /** Securities held by at least `minOverlap` anchor ETFs, consensus-sorted. */
+  async getConsensusSecurities(minOverlap = 3): Promise<Security[]> {
+    if (!this.db) {
+      return SEED_SECURITIES.filter((s) => s.etfOverlapCount >= minOverlap).sort(
+        (a, b) => b.etfOverlapCount - a.etfOverlapCount || b.marketCapUsdBillions - a.marketCapUsdBillions,
+      );
+    }
+    await this.init();
+    const { results } = await this.db
+      .prepare(
+        'SELECT * FROM securities WHERE etf_overlap_count >= ? ORDER BY etf_overlap_count DESC, market_cap_usd_billions DESC',
+      )
+      .bind(minOverlap)
+      .all<Record<string, unknown>>();
+    return results.map((r) => this.mapSecurityRow(r));
+  }
+
+  /** Batch holdings lookup by security IDs, chunked for SQLite parameter limits. */
+  async getHoldingsForSecurities(securityIds: string[]): Promise<EtfHoldingSnapshot[]> {
+    if (securityIds.length === 0) return [];
+    if (!this.db) {
+      const wanted = new Set(securityIds);
+      return SEED_HOLDINGS.filter((h) => wanted.has(h.securityId));
+    }
+    await this.init();
+    const found: EtfHoldingSnapshot[] = [];
+    for (let i = 0; i < securityIds.length; i += 500) {
+      const chunk = securityIds.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT * FROM etf_holding_snapshots WHERE security_id IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      found.push(...results.map((r) => this.mapHoldingRow(r)));
+    }
+    return found;
+  }
+
   async getRebalancingDiffs(etfTicker?: string): Promise<RebalancingDiff[]> {
     const normalized = etfTicker?.trim().toUpperCase();
     if (!this.db) {

@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { fetchJson } from './api';
 
 export interface AuthUser {
   userId: string;
@@ -14,6 +15,8 @@ interface AuthContextValue {
   dailyCopilotUsed: number;
   geminiEnabled: boolean;
   watchlistFigis: Set<string>;
+  /** Last auth/watchlist request failure message, surfaced instead of failing silently. */
+  authError: string | null;
   signInAsTier: (tier: 'free' | 'pro') => Promise<void>;
   signOut: () => Promise<void>;
   toggleWatchlist: (figi: string) => Promise<void>;
@@ -27,11 +30,20 @@ const AuthContext = createContext<AuthContextValue>({
   dailyCopilotUsed: 0,
   geminiEnabled: false,
   watchlistFigis: new Set(),
+  authError: null,
   signInAsTier: async () => {},
   signOut: async () => {},
   toggleWatchlist: async () => {},
   refreshAuth: async () => {},
 });
+
+interface MeResponse {
+  authenticated?: boolean;
+  user?: AuthUser | null;
+  dailyCopilotLimit?: number;
+  dailyCopilotUsed?: number;
+  geminiEnabled?: boolean;
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
@@ -40,34 +52,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [dailyCopilotUsed, setDailyCopilotUsed] = useState(0);
   const [geminiEnabled, setGeminiEnabled] = useState(false);
   const [watchlistFigis, setWatchlistFigis] = useState<Set<string>>(new Set());
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const refreshAuth = useCallback(async () => {
     try {
-      const meRes = await fetch('/api/auth/me');
-      const me = (await meRes.json()) as {
-        authenticated?: boolean;
-        user?: AuthUser | null;
-        dailyCopilotLimit?: number;
-        dailyCopilotUsed?: number;
-        geminiEnabled?: boolean;
-      };
-
+      const me = await fetchJson<MeResponse>('/api/auth/me');
       const isAuthed = Boolean(me.authenticated);
       setAuthenticated(isAuthed);
       setUser(me.user ?? null);
       setDailyCopilotLimit(me.dailyCopilotLimit ?? 0);
       setDailyCopilotUsed(me.dailyCopilotUsed ?? 0);
       setGeminiEnabled(Boolean(me.geminiEnabled));
+      setAuthError(null);
 
       if (isAuthed) {
-        const wlRes = await fetch('/api/watchlist');
-        const wl = (await wlRes.json()) as { figis?: string[] };
+        const wl = await fetchJson<{ figis?: string[] }>('/api/watchlist');
         setWatchlistFigis(new Set(wl.figis ?? []));
       } else {
         setWatchlistFigis(new Set());
       }
-    } catch {
-      // ignore initial offline errors
+    } catch (err) {
+      // Surface connectivity/auth failures instead of silently staying a guest.
+      setAuthError(err instanceof Error ? err.message : 'Unable to reach the session service.');
     }
   }, []);
 
@@ -75,54 +81,84 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshAuth();
   }, [refreshAuth]);
 
-  const signInAsTier = async (tier: 'free' | 'pro') => {
-    const email = tier === 'pro' ? 'pro.analyst@valueprism.app' : 'free.member@valueprism.app';
-    const displayName = tier === 'pro' ? 'Pro Analyst' : 'Free Member';
-    await fetch('/api/auth/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, displayName, tier }),
-    });
-    await refreshAuth();
-  };
-
-  const signOut = async () => {
-    await fetch('/api/auth/session', { method: 'DELETE' });
-    await refreshAuth();
-  };
-
-  const toggleWatchlist = async (figi: string) => {
-    if (!authenticated) {
-      await signInAsTier('free');
-    }
-    const isSaved = watchlistFigis.has(figi);
-    const res = await fetch(`/api/watchlist/${encodeURIComponent(figi)}`, {
-      method: isSaved ? 'DELETE' : 'POST',
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { figis?: string[] };
-      setWatchlistFigis(new Set(data.figis ?? []));
-    }
-  };
-
-  return (
-    <AuthContext.Provider
-      value={{
-        authenticated,
-        user,
-        dailyCopilotLimit,
-        dailyCopilotUsed,
-        geminiEnabled,
-        watchlistFigis,
-        signInAsTier,
-        signOut,
-        toggleWatchlist,
-        refreshAuth,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const signInAsTier = useCallback(
+    async (tier: 'free' | 'pro') => {
+      const email = tier === 'pro' ? 'pro.analyst@valueprism.app' : 'free.member@valueprism.app';
+      const displayName = tier === 'pro' ? 'Pro Analyst' : 'Free Member';
+      try {
+        await fetchJson('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, displayName, tier }),
+        });
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
+        return;
+      }
+      await refreshAuth();
+    },
+    [refreshAuth],
   );
+
+  const signOut = useCallback(async () => {
+    try {
+      await fetchJson('/api/auth/session', { method: 'DELETE' });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-out failed.');
+      return;
+    }
+    await refreshAuth();
+  }, [refreshAuth]);
+
+  const toggleWatchlist = useCallback(
+    async (figi: string) => {
+      try {
+        if (!authenticated) {
+          await signInAsTier('free');
+        }
+        const isSaved = watchlistFigis.has(figi);
+        const data = await fetchJson<{ figis?: string[] }>(`/api/watchlist/${encodeURIComponent(figi)}`, {
+          method: isSaved ? 'DELETE' : 'POST',
+        });
+        setWatchlistFigis(new Set(data.figis ?? []));
+        setAuthError(null);
+      } catch (err) {
+        setAuthError(err instanceof Error ? err.message : 'Watchlist update failed.');
+      }
+    },
+    [authenticated, signInAsTier, watchlistFigis],
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      authenticated,
+      user,
+      dailyCopilotLimit,
+      dailyCopilotUsed,
+      geminiEnabled,
+      watchlistFigis,
+      authError,
+      signInAsTier,
+      signOut,
+      toggleWatchlist,
+      refreshAuth,
+    }),
+    [
+      authenticated,
+      user,
+      dailyCopilotLimit,
+      dailyCopilotUsed,
+      geminiEnabled,
+      watchlistFigis,
+      authError,
+      signInAsTier,
+      signOut,
+      toggleWatchlist,
+      refreshAuth,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

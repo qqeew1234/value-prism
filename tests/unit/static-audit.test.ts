@@ -117,6 +117,17 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(content).toMatch(/\/assets\/\*[\s\S]*?Cache-Control: public, max-age=31536000, immutable/);
   });
 
+  it('ships SEO metadata, a favicon, and robots.txt in the static shell', () => {
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    expect(html).toContain('name="description"');
+    expect(html).toContain('property="og:title"');
+    expect(html).toContain('rel="canonical"');
+    expect(html).toContain('href="/favicon.svg"');
+    expect(fs.existsSync(path.resolve(process.cwd(), 'public/favicon.svg'))).toBe(true);
+    const robots = fs.readFileSync(path.resolve(process.cwd(), 'public/robots.txt'), 'utf8');
+    expect(robots).toContain('User-agent: *');
+  });
+
   it('keeps the CSP inline-script hash in sync with the theme bootstrap in index.html', async () => {
     const extractInlineScript = (html: string): string | null => html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? null;
     const sha256Base64 = (text: string): string =>

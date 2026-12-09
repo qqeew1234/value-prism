@@ -13,12 +13,16 @@ import {
 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
-import { cachedFetchJson, invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
+import { fetchJson } from '@/client/lib/api';
+import { invalidateApiCache } from '@/client/lib/apiCache';
+import { useApiResource } from '@/client/lib/useApiResource';
+import { EmptyState, ErrorState, PageSkeleton } from '@/client/components/AsyncState';
 import { ValuePrismChart } from '@/client/components/charts/ValuePrismChart';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { MarketDelayBadge } from '@/client/components/compliance/MarketDelayBadge';
 import { ResearchCopilotPanel } from '@/client/components/copilot/ResearchCopilotPanel';
 import { formatCurrencyValue, formatMultiple, formatPct, normalizeLondonPence } from '@/shared/currency';
+import { PIOTROSKI_SIGNAL_ROWS } from '@/shared/piotroski';
 import type {
   ChartEventMarker,
   DailyBar,
@@ -53,36 +57,28 @@ interface StockDetailResponse {
   groundingQuota: { monthlyUsed: number; monthlyCap: number; dailyUsed: number; dailyCap: number };
 }
 
-const PIOTROSKI_LABELS: Array<{ key: keyof Security['piotroskiSignals']; label: string; group: string }> = [
-  { key: 'roaPositive', label: 'ROA > 0', group: 'Profitability' },
-  { key: 'cfoPositive', label: 'CFO > 0', group: 'Profitability' },
-  { key: 'roaImproving', label: 'ΔROA > 0', group: 'Profitability' },
-  { key: 'accrualQuality', label: 'CFO > Net Income', group: 'Profitability' },
-  { key: 'leverageDecreasing', label: 'Lower Leverage', group: 'Balance Sheet' },
-  { key: 'liquidityImproving', label: 'Higher Current Ratio', group: 'Balance Sheet' },
-  { key: 'noDilution', label: 'No Share Dilution', group: 'Balance Sheet' },
-  { key: 'grossMarginImproving', label: 'Higher Gross Margin', group: 'Efficiency' },
-  { key: 'assetTurnoverImproving', label: 'Higher Asset Turnover', group: 'Efficiency' },
-];
+interface StockBarsResponse {
+  bars?: DailyBar[];
+  markers?: ChartEventMarker[];
+  sma20?: SmaPoint[];
+  sma50?: SmaPoint[];
+  range52w?: Range52W;
+  benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
+}
+
+
 
 export function StockWorkbenchPage() {
   const { figi } = useParams<{ figi: string }>();
   const { t } = useI18n();
   const { watchlistFigis, toggleWatchlist } = useAuth();
 
-  const detailUrl = figi ? `/api/stocks/${encodeURIComponent(figi)}` : '';
-  const [detail, setDetail] = useState<StockDetailResponse | null>(() =>
-    detailUrl ? peekCachedJson<StockDetailResponse>(detailUrl) : null,
-  );
+  const detailUrl = figi ? `/api/stocks/${encodeURIComponent(figi)}` : null;
+  const { data: detail, error: detailError, refetch: refetchDetail } =
+    useApiResource<StockDetailResponse>(detailUrl);
   const [selectedListingId, setSelectedListingId] = useState<string>('');
   const [range, setRange] = useState<'1M' | '3M' | '6M' | '1Y'>('6M');
-  const [bars, setBars] = useState<DailyBar[]>([]);
-  const [markers, setMarkers] = useState<ChartEventMarker[]>([]);
-  const [sma20, setSma20] = useState<SmaPoint[]>([]);
-  const [sma50, setSma50] = useState<SmaPoint[]>([]);
-  const [range52w, setRange52w] = useState<Range52W | null>(null);
   const [selectedBenchmarkEtf, setSelectedBenchmarkEtf] = useState('');
-  const [benchmarkSeries, setBenchmarkSeries] = useState<{ etfTicker: string; points: NormalizedReturnPoint[] } | null>(null);
   const [activeTab, setActiveTab] = useState<'news' | 'filings' | 'etfs'>('news');
   const [forensicAudit, setForensicAudit] = useState<{ audit: ValueTrapReport; geminiMode: string } | null>(null);
   const [runningForensic, setRunningForensic] = useState(false);
@@ -91,68 +87,38 @@ export function StockWorkbenchPage() {
     if (!figi || runningForensic) return;
     setRunningForensic(true);
     try {
-      const res = await fetch(`/api/stocks/${encodeURIComponent(figi)}/forensic-audit`, { method: 'POST' });
-      if (res.ok) {
-        const data = (await res.json()) as { audit: ValueTrapReport; geminiMode: string };
-        setForensicAudit(data);
-        invalidateApiCache(`/api/stocks/${encodeURIComponent(figi)}`);
-      }
+      const data = await fetchJson<{ audit: ValueTrapReport; geminiMode: string }>(
+        `/api/stocks/${encodeURIComponent(figi)}/forensic-audit`,
+        { method: 'POST' },
+      );
+      setForensicAudit(data);
+      invalidateApiCache(`/api/stocks/${encodeURIComponent(figi)}`);
+    } catch {
+      // Failure keeps the pre-generated report visible; the button re-enables for retry.
     } finally {
       setRunningForensic(false);
     }
   };
 
   useEffect(() => {
-    if (!figi) return;
-    const url = `/api/stocks/${encodeURIComponent(figi)}`;
     setSelectedListingId('');
-    const cached = peekCachedJson<StockDetailResponse>(url);
-    if (cached) {
-      setDetail(cached);
-    }
-    let cancelled = false;
-    cachedFetchJson<StockDetailResponse>(url)
-      .then((d) => {
-        if (!cancelled) setDetail(d);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
   }, [figi]);
 
-  useEffect(() => {
-    if (!figi) return;
-    const params = new URLSearchParams({ range });
-    if (selectedListingId) params.set('listingId', selectedListingId);
-    if (selectedBenchmarkEtf) params.set('benchmarkEtf', selectedBenchmarkEtf);
-    const barsUrl = `/api/stocks/${encodeURIComponent(figi)}/bars?${params.toString()}`;
-    let cancelled = false;
-    cachedFetchJson<{
-      bars?: DailyBar[];
-      markers?: ChartEventMarker[];
-      sma20?: SmaPoint[];
-      sma50?: SmaPoint[];
-      range52w?: Range52W;
-      benchmarkSeries?: { etfTicker: string; points: NormalizedReturnPoint[] } | null;
-    }>(barsUrl)
-      .then((d) => {
-        if (cancelled) return;
-        setBars(d.bars ?? []);
-        setMarkers(d.markers ?? []);
-        setSma20(d.sma20 ?? []);
-        setSma50(d.sma50 ?? []);
-        setRange52w(d.range52w ?? null);
-        setBenchmarkSeries(d.benchmarkSeries ?? null);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [figi, selectedListingId, range, selectedBenchmarkEtf]);
+  const barsParams = new URLSearchParams({ range });
+  if (selectedListingId) barsParams.set('listingId', selectedListingId);
+  if (selectedBenchmarkEtf) barsParams.set('benchmarkEtf', selectedBenchmarkEtf);
+  const barsUrl = figi ? `/api/stocks/${encodeURIComponent(figi)}/bars?${barsParams.toString()}` : null;
+  const { data: barsData, error: barsError, refetch: refetchBars } = useApiResource<StockBarsResponse>(barsUrl);
+  const bars = barsData?.bars ?? [];
+  const markers = barsData?.markers ?? [];
+  const sma20 = barsData?.sma20 ?? [];
+  const sma50 = barsData?.sma50 ?? [];
+  const range52w = barsData?.range52w ?? null;
+  const benchmarkSeries = barsData?.benchmarkSeries ?? null;
 
   if (!detail) {
-    return <div className="h-96 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />;
+    if (detailError) return <ErrorState message={detailError.message} onRetry={refetchDetail} />;
+    return <PageSkeleton />;
   }
 
   const { security, listings, etfHoldings, valueTrapReport, sectorMedians, factorPercentiles, peers, news, filings, groundingQuota } = detail;
@@ -356,6 +322,7 @@ export function StockWorkbenchPage() {
         </section>
 
         {/* TradingView Lightweight Charts v5 */}
+        {barsError && <ErrorState compact message={barsError.message} onRetry={refetchBars} />}
         <ValuePrismChart
           bars={bars}
           markers={markers}
@@ -537,7 +504,7 @@ export function StockWorkbenchPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {PIOTROSKI_LABELS.map((item) => {
+              {PIOTROSKI_SIGNAL_ROWS.map((item) => {
                 const pass = security.piotroskiSignals[item.key];
                 return (
                   <div
@@ -672,7 +639,7 @@ export function StockWorkbenchPage() {
                     </div>
                   </div>
                 ))}
-                {news.length === 0 && <div className="text-sm" style={{ color: 'var(--ink-muted)' }}>No recent catalyst clusters recorded for this issuer.</div>}
+                {news.length === 0 && <EmptyState message={t('common.empty')} compact />}
               </div>
             )}
 
@@ -702,12 +669,17 @@ export function StockWorkbenchPage() {
                     </a>
                   </div>
                 ))}
-                {filings.length === 0 && <div className="text-sm" style={{ color: 'var(--ink-muted)' }}>No primary filings indexed in current window.</div>}
+                {filings.length === 0 && <EmptyState message={t('common.empty')} compact />}
               </div>
             )}
 
             {activeTab === 'etfs' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {etfHoldings.length === 0 && (
+                  <div className="sm:col-span-2">
+                    <EmptyState message={t('common.empty')} compact />
+                  </div>
+                )}
                 {etfHoldings.map((h) => (
                   <div key={h.id} className="rounded-lg border p-3.5 flex items-center justify-between" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
                     <div>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Layers, PieChart, Globe2 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
+import { fetchJson } from '@/client/lib/api';
 import { formatMultiple } from '@/shared/currency';
 import type { AnchorEtf, PortfolioXRayResult } from '@/shared/types';
 
@@ -32,6 +33,7 @@ export function PortfolioXRayCard({ etfs }: PortfolioXRayCardProps) {
   });
   const [result, setResult] = useState<PortfolioXRayResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [xrayError, setXrayError] = useState<string | null>(null);
 
   const totalRaw = Object.values(weights).reduce((acc, v) => acc + v, 0);
 
@@ -45,22 +47,32 @@ export function PortfolioXRayCard({ etfs }: PortfolioXRayCardProps) {
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       setLoading(true);
-      fetch('/api/etfs/xray', {
+      fetchJson<PortfolioXRayResult>('/api/etfs/xray', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allocations }),
+        signal: controller.signal,
       })
-        .then((r) => (r.ok ? (r.json() as Promise<PortfolioXRayResult>) : null))
         .then((data) => {
-          if (data) setResult(data);
+          setResult(data);
+          setXrayError(null);
         })
-        .catch(() => {})
-        .finally(() => setLoading(false));
+        .catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          setXrayError(err instanceof Error ? err.message : 'Portfolio X-Ray calculation failed.');
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
     }, 150);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [weights]);
 
   const applyPreset = (presetWeights: Record<string, number>) => {
@@ -148,6 +160,12 @@ export function PortfolioXRayCard({ etfs }: PortfolioXRayCardProps) {
           );
         })}
       </div>
+
+      {xrayError && (
+        <p role="alert" className="text-xs font-medium" style={{ color: 'var(--negative-ink)' }}>
+          {xrayError}
+        </p>
+      )}
 
       {/* KPI Strip */}
       {result && (

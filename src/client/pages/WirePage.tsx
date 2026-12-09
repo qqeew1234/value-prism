@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, FileCheck2, Newspaper, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
-import { cachedFetchJson, invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
+import { fetchJson } from '@/client/lib/api';
+import { invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
+import { EmptyState, ErrorState } from '@/client/components/AsyncState';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import type { FilingRegime, NewsEventCluster, RegulatoryFiling, SyncRunRecord } from '@/shared/types';
 
@@ -35,23 +37,46 @@ export function WirePage() {
   const [regime, setRegime] = useState<'' | FilingRegime>('');
   const [catalystType, setCatalystType] = useState('');
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [wireLoading, setWireLoading] = useState(() => peekCachedJson<WireResponse>('/api/wire?') === null);
+  const [wireError, setWireError] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const wireRequestRef = useRef(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
 
   const loadWire = useCallback(() => {
     const params = new URLSearchParams();
     if (regime) params.set('regime', regime);
     if (catalystType) params.set('catalystType', catalystType);
-    if (q.trim()) params.set('q', q.trim());
+    if (debouncedQ) params.set('q', debouncedQ);
 
-    cachedFetchJson<WireResponse>(`/api/wire?${params.toString()}`)
-      .then((d) => setData(d))
-      .catch(() => {});
-  }, [regime, catalystType, q]);
+    const requestId = ++wireRequestRef.current;
+    setWireLoading(true);
+    fetchJson<WireResponse>(`/api/wire?${params.toString()}`)
+      .then((d) => {
+        if (wireRequestRef.current !== requestId) return;
+        setData(d);
+        setWireError(null);
+      })
+      .catch((err: unknown) => {
+        if (wireRequestRef.current !== requestId) return;
+        setWireError(err instanceof Error ? err.message : 'Failed to load wire data.');
+      })
+      .finally(() => {
+        if (wireRequestRef.current === requestId) setWireLoading(false);
+      });
+  }, [regime, catalystType, debouncedQ]);
 
   const loadSyncStatus = useCallback(() => {
-    fetch('/api/sync/status')
-      .then((r) => r.json() as Promise<SyncStatusResponse>)
+    fetchJson<SyncStatusResponse>('/api/sync/status')
       .then((d) => setSyncStatus(d))
-      .catch(() => {});
+      .catch((err: unknown) => {
+        setSyncMessage(err instanceof Error ? err.message : 'Failed to load sync status.');
+      });
   }, []);
 
   useEffect(() => {
@@ -65,8 +90,9 @@ export function WirePage() {
   const handleManualSync = async () => {
     if (syncing) return;
     setSyncing(true);
+    setSyncMessage(null);
     try {
-      await fetch('/api/jobs/sync', {
+      await fetchJson('/api/jobs/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ maxReportsRefresh: 3, updateExistingOnly: true }),
@@ -74,6 +100,8 @@ export function WirePage() {
       invalidateApiCache();
       loadSyncStatus();
       loadWire();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Batch sync failed.');
     } finally {
       setSyncing(false);
     }
@@ -102,6 +130,22 @@ export function WirePage() {
           <span>{syncing ? t('wire.runningSync') : t('wire.runSync')}</span>
         </button>
       </div>
+
+      {syncMessage && (
+        <p
+          role="alert"
+          className="text-xs font-medium rounded-lg border px-3 py-2"
+          style={{
+            color: 'var(--negative-ink)',
+            background: 'var(--negative-soft)',
+            borderColor: 'var(--negative)',
+          }}
+        >
+          {syncMessage}
+        </p>
+      )}
+
+      {wireError && <ErrorState compact message={wireError} onRetry={loadWire} />}
 
       {/* 6-Stage Batch Pipeline Status Strip */}
       {syncStatus && (
@@ -203,6 +247,7 @@ export function WirePage() {
           type="text"
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          aria-label={t('wire.filterLabel')}
           placeholder={t('wire.filterPlaceholder')}
           className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
@@ -211,6 +256,7 @@ export function WirePage() {
         <select
           value={catalystType}
           onChange={(e) => setCatalystType(e.target.value)}
+          aria-label={t('wire.catalystLabel')}
           className="px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
         >
@@ -227,6 +273,7 @@ export function WirePage() {
         <select
           value={regime}
           onChange={(e) => setRegime(e.target.value as '' | FilingRegime)}
+          aria-label={t('wire.regimeLabel')}
           className="px-3 py-2 rounded-lg border text-sm outline-none"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
         >
@@ -238,7 +285,10 @@ export function WirePage() {
         </select>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div
+        className={`grid grid-cols-1 lg:grid-cols-12 gap-6 transition-opacity ${wireLoading ? 'opacity-60' : ''}`}
+        aria-busy={wireLoading}
+      >
         {/* Deduplicated News Event Clusters */}
         <section
           className="lg:col-span-7 rounded-xl border p-5 space-y-4"
@@ -250,6 +300,7 @@ export function WirePage() {
           </div>
 
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {data.news.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {data.news.map((c) => (
               <article key={c.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -306,6 +357,7 @@ export function WirePage() {
           </div>
 
           <div className="space-y-3">
+            {data.filings.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {data.filings.map((f) => (
               <div key={f.id} className="rounded-lg border p-4 space-y-2" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
                 <div className="flex items-center justify-between text-xs">

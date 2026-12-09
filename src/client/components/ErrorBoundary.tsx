@@ -63,7 +63,7 @@ export function LocalizedRouteErrorBoundary({
   return (
     <RouteErrorBoundary
       resetKey={resetKey}
-      fallback={(error, reset) => (
+      fallback={(_error, reset) => (
         <section
           role="alert"
           className="rounded-xl border p-8 text-center space-y-4"
@@ -76,9 +76,7 @@ export function LocalizedRouteErrorBoundary({
           <p className="text-sm max-w-md mx-auto" style={{ color: 'var(--ink-secondary)' }}>
             {t('error.body')}
           </p>
-          <code className="block text-xs font-mono-num break-all" style={{ color: 'var(--ink-muted)' }}>
-            {error.message}
-          </code>
+
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"

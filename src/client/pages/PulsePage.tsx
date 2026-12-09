@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Filter, Globe2, TrendingUp, TrendingDown, FileText, ArrowRightLeft } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
-import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { useApiResource } from '@/client/lib/useApiResource';
+import { EmptyState, ErrorState, PageSkeleton } from '@/client/components/AsyncState';
 import { ValueTreemap } from '@/client/components/charts/ValueTreemap';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { formatMultiple, formatPct } from '@/shared/currency';
@@ -36,22 +37,12 @@ const CATALYST_FILTERS: Array<{ id: 'all' | CatalystType; label: string }> = [
 
 export function PulsePage() {
   const { t } = useI18n();
-  const [data, setData] = useState<PulseResponse | null>(() => peekCachedJson<PulseResponse>('/api/pulse'));
+  const { data, error, refetch } = useApiResource<PulseResponse>('/api/pulse');
   const [catalystFilter, setCatalystFilter] = useState<'all' | CatalystType>('all');
 
-  useEffect(() => {
-    cachedFetchJson<PulseResponse>('/api/pulse')
-      .then((d) => setData(d))
-      .catch(() => {});
-  }, []);
-
   if (!data) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-16 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
-        <div className="h-80 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
-      </div>
-    );
+    if (error) return <ErrorState message={error.message} onRetry={refetch} />;
+    return <PageSkeleton />;
   }
 
   const filteredWire =
@@ -174,7 +165,7 @@ export function PulsePage() {
 
           <div className="space-y-2">
             <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
-              Session Handoff
+              {t('pulse.sessionHandoff')}
             </div>
             {data.briefing.sessionHighlights.map((s) => (
               <div
@@ -209,7 +200,7 @@ export function PulsePage() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {[
             {
-              title: '1D Top Gainers',
+              title: t('pulse.topGainers'),
               icon: TrendingUp,
               accent: 'var(--positive)',
               items: topGainers,
@@ -217,7 +208,7 @@ export function PulsePage() {
               metricColor: 'var(--positive)',
             },
             {
-              title: '1D Decliners',
+              title: t('pulse.topDecliners'),
               icon: TrendingDown,
               accent: 'var(--negative)',
               items: topDecliners,
@@ -225,7 +216,7 @@ export function PulsePage() {
               metricColor: 'var(--negative)',
             },
             {
-              title: 'Highest Shareholder Yield',
+              title: t('pulse.topYielders'),
               icon: TrendingUp,
               accent: 'var(--accent-blue)',
               items: topYielders,
@@ -233,7 +224,7 @@ export function PulsePage() {
               metricColor: 'var(--positive)',
             },
             {
-              title: 'Deepest Value (F-Score ≥ 7)',
+              title: t('pulse.deepValue'),
               icon: TrendingUp,
               accent: 'var(--accent-ai)',
               items: deepQuality,
@@ -297,6 +288,7 @@ export function PulsePage() {
                 <button
                   key={f.id}
                   type="button"
+                  aria-pressed={catalystFilter === f.id}
                   onClick={() => setCatalystFilter(f.id)}
                   className="px-2.5 py-1 rounded-full text-xs font-medium cursor-pointer border transition-colors"
                   style={{
@@ -312,6 +304,7 @@ export function PulsePage() {
           </div>
 
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {filteredWire.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {filteredWire.map((cluster) => (
               <article key={cluster.id} className="py-4 first:pt-1 last:pb-1 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -377,15 +370,16 @@ export function PulsePage() {
             <div className="flex items-center gap-2">
               <FileText className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
               <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-                Primary Filings Feed
+                {t('pulse.primaryFilings')}
               </h2>
             </div>
             <Link to="/wire" className="text-xs font-semibold hover:underline" style={{ color: 'var(--accent-blue)' }}>
-              View all
+              {t('pulse.viewAll')}
             </Link>
           </div>
 
           <div className="space-y-3">
+            {data.recentFilings.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {data.recentFilings.map((f) => (
               <div
                 key={f.id}
@@ -418,7 +412,7 @@ export function PulsePage() {
                   style={{ color: 'var(--accent-blue)' }}
                 >
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  Primary Filing Source
+                  {t('wire.officialSource')}
                 </a>
               </div>
             ))}

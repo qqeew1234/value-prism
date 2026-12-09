@@ -98,6 +98,16 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(etfsBody.consensusHoldings.length).toBeGreaterThan(0);
     expect(etfsBody.rebalancingDiffs.length).toBeGreaterThan(0);
 
+    const ribbonRes = await app.request('/api/anchor-etfs');
+    expect(ribbonRes.status).toBe(200);
+    const ribbonBody = (await ribbonRes.json()) as {
+      etfs: Array<Record<string, unknown>>;
+    };
+    expect(ribbonBody.etfs).toHaveLength(7);
+    for (const row of ribbonBody.etfs) {
+      expect(Object.keys(row).sort()).toEqual(['dayChangePct', 'name', 'priceUsd', 'ticker', 'weightedPe']);
+    }
+
     const etfDetailRes = await app.request('/api/etfs/IWVL');
     expect(etfDetailRes.status).toBe(200);
     const etfDetail = (await etfDetailRes.json()) as {

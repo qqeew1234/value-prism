@@ -1,5 +1,22 @@
 import type { PiotroskiSignals } from './types';
 
+/** Canonical 9-signal display rows shared by Compare and Stock Workbench matrices. */
+export const PIOTROSKI_SIGNAL_ROWS: Array<{
+  key: keyof PiotroskiSignals;
+  label: string;
+  group: string;
+}> = [
+  { key: 'roaPositive', label: 'ROA > 0', group: 'Profitability' },
+  { key: 'cfoPositive', label: 'CFO > 0', group: 'Profitability' },
+  { key: 'roaImproving', label: 'ΔROA > 0', group: 'Profitability' },
+  { key: 'accrualQuality', label: 'CFO > Net Income', group: 'Profitability' },
+  { key: 'leverageDecreasing', label: 'Lower Leverage', group: 'Balance Sheet' },
+  { key: 'liquidityImproving', label: 'Higher Current Ratio', group: 'Balance Sheet' },
+  { key: 'noDilution', label: 'No Share Dilution', group: 'Balance Sheet' },
+  { key: 'grossMarginImproving', label: 'Higher Gross Margin', group: 'Efficiency' },
+  { key: 'assetTurnoverImproving', label: 'Higher Asset Turnover', group: 'Efficiency' },
+];
+
 export interface PiotroskiInput {
   netIncome: number;
   operatingCashFlow: number;

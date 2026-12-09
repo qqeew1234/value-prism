@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Send, Sparkles, Globe, ShieldAlert, ExternalLink, PowerOff, Lock } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
@@ -35,6 +35,11 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
   const [quota, setQuota] = useState(
     initialQuota ?? { monthlyUsed: 0, monthlyCap: 4800, dailyUsed: 0, dailyCap: 1400 },
   );
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
 
   const quickPrompts = securityName
     ? [
@@ -57,11 +62,14 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
     setInput('');
     setStreaming(true);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       const res = await fetch('/api/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ figi, query: trimmed, mode, enableGrounding }),
+        signal: controller.signal,
       });
 
       if (res.status === 403 || res.status === 429) {
@@ -129,6 +137,7 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
         }
       }
     } catch {
+      if (controller.signal.aborted) return;
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
@@ -240,6 +249,7 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
           </span>
           <button
             type="button"
+            aria-pressed={mode === 'deep'}
             onClick={() => setMode((m) => (m === 'standard' ? 'deep' : 'standard'))}
             className="px-2 py-0.5 rounded border text-[11px] font-semibold cursor-pointer"
             style={{
@@ -328,6 +338,7 @@ export function ResearchCopilotPanel({ figi, securityName, initialQuota }: Copil
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          aria-label={t('copilot.inputLabel')}
           placeholder={t('copilot.placeholder')}
           disabled={streaming}
           className="flex-1 px-3 py-2 rounded-lg border text-sm outline-none"

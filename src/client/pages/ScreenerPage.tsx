@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Download, RotateCcw, ArrowUpDown, Star, Copy, Check, GitCompareArrows, Sparkles } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
+import { fetchJson } from '@/client/lib/api';
 import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { ErrorState } from '@/client/components/AsyncState';
+import { ThesisBadge } from '@/client/components/thesis/ThesisBadge';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
-import type { RegionGroup, ThesisStatus, ValueStyleTag } from '@/shared/types';
+import type { RegionGroup, ValueStyleTag } from '@/shared/types';
 import type { ScreenerRow } from '@/worker/db/repository';
 
 import { ALLOWED_COUNTRY_CODES } from '@/shared/allowlist';
@@ -57,11 +60,56 @@ const VALUE_PRESETS: ScreenerPreset[] = [
   { id: 'low-pb', label: 'Low P/B (≤1.2x · F≥6)', apply: { maxPb: '1.2', minFScore: 6 } },
 ];
 
-function thesisBadgeStyle(status: ThesisStatus, t: (key: string) => string) {
-  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: t('thesis.strengthening') };
-  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: t('thesis.intact') };
-  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: t('thesis.watch_caution') };
-  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: t('thesis.value_trap_risk') };
+interface ScreenerFilterValues {
+  countries: string[];
+  regions: RegionGroup[];
+  sectors: string[];
+  etfs: string[];
+  styles: ValueStyleTag[];
+  minFScore: number;
+  minOverlap: number;
+  maxFwdPe: string;
+  maxPb: string;
+  minFcfYield: string;
+  minShareholderYield: string;
+  thesisStatus: string;
+  currency: 'NATIVE' | 'USD';
+  sortBy: string;
+  sortDir: 'asc' | 'desc';
+  q: string;
+}
+
+/**
+ * Single builder for both the shareable URL (defaults omitted) and the API query
+ * (defaults materialized, pagination/watchlist included).
+ */
+function buildScreenerParams(
+  v: ScreenerFilterValues,
+  opts: { omitDefaults: boolean; watchlistOnly?: boolean; page?: number },
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if (v.countries.length) params.set('countries', v.countries.join(','));
+  if (v.regions.length) params.set('regions', v.regions.join(','));
+  if (v.sectors.length) params.set('sectors', v.sectors.join(','));
+  if (v.etfs.length) params.set('etfs', v.etfs.join(','));
+  if (v.styles.length) params.set('styles', v.styles.join(','));
+  if (v.minFScore > 0) params.set('minFScore', String(v.minFScore));
+  if (v.minOverlap > 0) params.set('minOverlap', String(v.minOverlap));
+  if (v.maxFwdPe) params.set('maxFwdPe', v.maxFwdPe);
+  if (v.maxPb) params.set('maxPb', v.maxPb);
+  if (v.minFcfYield) params.set('minFcfYield', v.minFcfYield);
+  if (v.minShareholderYield) params.set('minShareholderYield', v.minShareholderYield);
+  if (v.thesisStatus) params.set('thesisStatus', v.thesisStatus);
+  if (!opts.omitDefaults || v.currency !== 'NATIVE') params.set('currency', v.currency);
+  if (!opts.omitDefaults || v.sortBy !== 'marketCapUsdBillions') params.set('sortBy', v.sortBy);
+  if (!opts.omitDefaults || v.sortDir !== 'desc') params.set('sortDir', v.sortDir);
+  if (v.q.trim()) params.set('q', v.q.trim());
+  if (!opts.omitDefaults) {
+    if (opts.watchlistOnly) params.set('watchlistOnly', 'true');
+    params.set('limit', String(PAGE_SIZE));
+    params.set('offset', String((opts.page ?? 0) * PAGE_SIZE));
+  }
+  return params;
 }
 
 export function ScreenerPage() {
@@ -112,6 +160,9 @@ export function ScreenerPage() {
     searchParams.get('sortDir') === 'asc' ? 'asc' : 'desc',
   );
   const [q, setQ] = useState(() => searchParams.get('q') ?? '');
+  const [debouncedQ, setDebouncedQ] = useState(() => searchParams.get('q') ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [page, setPage] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
   const [rows, setRows] = useState<ScreenerRow[]>([]);
@@ -141,70 +192,78 @@ export function ScreenerPage() {
     watchlistOnly,
   ]);
 
+  const filterValues = useMemo<ScreenerFilterValues>(
+    () => ({
+      countries: selectedCountries,
+      regions: selectedRegions,
+      sectors: selectedSectors,
+      etfs: selectedEtfs,
+      styles: selectedStyles,
+      minFScore,
+      minOverlap,
+      maxFwdPe,
+      maxPb,
+      minFcfYield,
+      minShareholderYield,
+      thesisStatus,
+      currency,
+      sortBy,
+      sortDir,
+      q,
+    }),
+    [
+      selectedCountries,
+      selectedRegions,
+      selectedSectors,
+      selectedEtfs,
+      selectedStyles,
+      minFScore,
+      minOverlap,
+      maxFwdPe,
+      maxPb,
+      minFcfYield,
+      minShareholderYield,
+      thesisStatus,
+      currency,
+      sortBy,
+      sortDir,
+      q,
+    ],
+  );
+
   // Sync only non-default filters into the URL so links like /screener?etfs=IWVL stay clean and shareable.
   useEffect(() => {
-    const nextUrl = new URLSearchParams();
-    if (selectedCountries.length) nextUrl.set('countries', selectedCountries.join(','));
-    if (selectedRegions.length) nextUrl.set('regions', selectedRegions.join(','));
-    if (selectedSectors.length) nextUrl.set('sectors', selectedSectors.join(','));
-    if (selectedEtfs.length) nextUrl.set('etfs', selectedEtfs.join(','));
-    if (selectedStyles.length) nextUrl.set('styles', selectedStyles.join(','));
-    if (minFScore > 0) nextUrl.set('minFScore', String(minFScore));
-    if (minOverlap > 0) nextUrl.set('minOverlap', String(minOverlap));
-    if (maxFwdPe) nextUrl.set('maxFwdPe', maxFwdPe);
-    if (maxPb) nextUrl.set('maxPb', maxPb);
-    if (minFcfYield) nextUrl.set('minFcfYield', minFcfYield);
-    if (minShareholderYield) nextUrl.set('minShareholderYield', minShareholderYield);
-    if (thesisStatus) nextUrl.set('thesisStatus', thesisStatus);
-    if (currency !== 'NATIVE') nextUrl.set('currency', currency);
-    if (sortBy !== 'marketCapUsdBillions') nextUrl.set('sortBy', sortBy);
-    if (sortDir !== 'desc') nextUrl.set('sortDir', sortDir);
-    if (q.trim()) nextUrl.set('q', q.trim());
+    const nextUrl = buildScreenerParams(filterValues, { omitDefaults: true });
     if (nextUrl.toString() !== searchParams.toString()) {
       setSearchParams(nextUrl, { replace: true });
     }
-  }, [
-    selectedCountries,
-    selectedRegions,
-    selectedSectors,
-    selectedEtfs,
-    selectedStyles,
-    minFScore,
-    minOverlap,
-    maxFwdPe,
-    maxPb,
-    minFcfYield,
-    minShareholderYield,
-    thesisStatus,
-    currency,
-    sortBy,
-    sortDir,
-    q,
-    searchParams,
-    setSearchParams,
-  ]);
+  }, [filterValues, searchParams, setSearchParams]);
 
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (selectedCountries.length) params.set('countries', selectedCountries.join(','));
-    if (selectedRegions.length) params.set('regions', selectedRegions.join(','));
-    if (selectedSectors.length) params.set('sectors', selectedSectors.join(','));
-    if (selectedEtfs.length) params.set('etfs', selectedEtfs.join(','));
-    if (selectedStyles.length) params.set('styles', selectedStyles.join(','));
-    if (minFScore > 0) params.set('minFScore', String(minFScore));
-    if (minOverlap > 0) params.set('minOverlap', String(minOverlap));
-    if (maxFwdPe) params.set('maxFwdPe', maxFwdPe);
-    if (maxPb) params.set('maxPb', maxPb);
-    if (minFcfYield) params.set('minFcfYield', minFcfYield);
-    if (minShareholderYield) params.set('minShareholderYield', minShareholderYield);
-    if (thesisStatus) params.set('thesisStatus', thesisStatus);
-    if (watchlistOnly) params.set('watchlistOnly', 'true');
-    params.set('currency', currency);
-    params.set('sortBy', sortBy);
-    params.set('sortDir', sortDir);
-    params.set('limit', String(PAGE_SIZE));
-    params.set('offset', String(page * PAGE_SIZE));
-    if (q.trim()) params.set('q', q.trim());
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  useEffect(() => {
+    const invalidNumeric = [
+      filterValues.maxFwdPe,
+      filterValues.maxPb,
+      filterValues.minFcfYield,
+      filterValues.minShareholderYield,
+    ].some(
+      (v) => v.trim() !== '' && !Number.isFinite(Number(v)),
+    );
+    if (invalidNumeric) {
+      setError('Enter valid numeric values for the quantitative filters.');
+      setLoading(false);
+      return;
+    }
+    setError(null);
+
+    const params = buildScreenerParams(
+      { ...filterValues, q: debouncedQ },
+      { omitDefaults: false, watchlistOnly, page },
+    );
 
     const url = `/api/screener?${params.toString()}`;
     const cached = !watchlistOnly ? peekCachedJson<{ rows?: ScreenerRow[]; totalCount?: number }>(url) : null;
@@ -218,7 +277,7 @@ export function ScreenerPage() {
     let cancelled = false;
     setLoading(true);
     const req = watchlistOnly
-      ? fetch(url).then((r) => r.json() as Promise<{ rows?: ScreenerRow[]; totalCount?: number }>)
+      ? fetchJson<{ rows?: ScreenerRow[]; totalCount?: number }>(url)
       : cachedFetchJson<{ rows?: ScreenerRow[]; totalCount?: number }>(url);
     req
       .then((data) => {
@@ -226,33 +285,16 @@ export function ScreenerPage() {
         setRows(data.rows ?? []);
         setTotalCount(data.totalCount ?? (data.rows?.length ?? 0));
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load screener results.');
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [
-    selectedCountries,
-    selectedRegions,
-    selectedSectors,
-    selectedEtfs,
-    selectedStyles,
-    minFScore,
-    minOverlap,
-    maxFwdPe,
-    maxPb,
-    minFcfYield,
-    minShareholderYield,
-    thesisStatus,
-    currency,
-    sortBy,
-    sortDir,
-    q,
-    page,
-    watchlistOnly,
-  ]);
+  }, [filterValues, debouncedQ, page, watchlistOnly, retryCount]);
 
   const toggleItem = <T extends string>(list: T[], item: T, setter: (next: T[]) => void) => {
     setter(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
@@ -458,10 +500,11 @@ export function ScreenerPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-search" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.searchLabel')}
             </label>
             <input
+              id="screener-search"
               type="text"
               value={q}
               onChange={(e) => setQ(e.target.value)}
@@ -480,6 +523,7 @@ export function ScreenerPage() {
                 <button
                   key={score}
                   type="button"
+                  aria-pressed={minFScore === score}
                   onClick={() => setMinFScore(score)}
                   className="flex-1 py-2 rounded-lg border text-xs font-mono-num font-semibold cursor-pointer"
                   style={{
@@ -495,12 +539,14 @@ export function ScreenerPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-max-pe" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.maxFwdPe')}
             </label>
             <input
+              id="screener-max-pe"
               type="number"
               step="0.5"
+              aria-invalid={error !== null && maxFwdPe.trim() !== '' && !Number.isFinite(Number(maxFwdPe)) ? true : undefined}
               value={maxFwdPe}
               onChange={(e) => setMaxFwdPe(e.target.value)}
               placeholder={t('screener.pePlaceholder')}
@@ -510,10 +556,11 @@ export function ScreenerPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-thesis" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.thesisLabel')}
             </label>
             <select
+              id="screener-thesis"
               value={thesisStatus}
               onChange={(e) => setThesisStatus(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
@@ -531,12 +578,14 @@ export function ScreenerPage() {
         {/* Extended Quantitative Filters */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-max-pb" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.maxPb')}
             </label>
             <input
+              id="screener-max-pb"
               type="number"
               step="0.1"
+              aria-invalid={error !== null && maxPb.trim() !== '' && !Number.isFinite(Number(maxPb)) ? true : undefined}
               value={maxPb}
               onChange={(e) => setMaxPb(e.target.value)}
               placeholder="e.g., 1.5"
@@ -546,12 +595,14 @@ export function ScreenerPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-min-fcf" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.minFcfYield')}
             </label>
             <input
+              id="screener-min-fcf"
               type="number"
               step="0.5"
+              aria-invalid={error !== null && minFcfYield.trim() !== '' && !Number.isFinite(Number(minFcfYield)) ? true : undefined}
               value={minFcfYield}
               onChange={(e) => setMinFcfYield(e.target.value)}
               placeholder="e.g., 5.0"
@@ -561,12 +612,14 @@ export function ScreenerPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
+            <label htmlFor="screener-min-sh" className="block text-xs font-bold uppercase tracking-wider mb-1.5" style={{ color: 'var(--ink-muted)' }}>
               {t('screener.minShYield')}
             </label>
             <input
+              id="screener-min-sh"
               type="number"
               step="0.5"
+              aria-invalid={error !== null && minShareholderYield.trim() !== '' && !Number.isFinite(Number(minShareholderYield)) ? true : undefined}
               value={minShareholderYield}
               onChange={(e) => setMinShareholderYield(e.target.value)}
               placeholder="e.g., 6.0"
@@ -584,6 +637,7 @@ export function ScreenerPage() {
                 <button
                   key={cnt}
                   type="button"
+                  aria-pressed={minOverlap === cnt}
                   onClick={() => setMinOverlap(cnt)}
                   className="flex-1 py-2 rounded-lg border text-xs font-mono-num font-semibold cursor-pointer"
                   style={{
@@ -719,6 +773,10 @@ export function ScreenerPage() {
         </div>
       </section>
 
+      {error && (
+        <ErrorState compact message={error} onRetry={() => setRetryCount((c) => c + 1)} />
+      )}
+
       {/* High-Readability Data Table */}
       <section
         className="rounded-xl border overflow-hidden"
@@ -799,7 +857,6 @@ export function ScreenerPage() {
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {rows.map((row) => {
-                const badge = thesisBadgeStyle(row.thesisStatus, t);
                 const pos = row.dayChangePct >= 0;
                 return (
                   <tr
@@ -886,17 +943,12 @@ export function ScreenerPage() {
                       </div>
                     </td>
                     <td className="py-3 px-4">
-                      <span
-                        className="inline-block px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap"
-                        style={{ background: badge.bg, color: badge.ink }}
-                      >
-                        {badge.label}
-                      </span>
+                      <ThesisBadge status={row.thesisStatus} />
                     </td>
                   </tr>
                 );
               })}
-              {!loading && rows.length === 0 && (
+              {!loading && !error && rows.length === 0 && (
                 <tr>
                   <td colSpan={10} className="py-10 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
                     No developed-market value securities match the active filters.

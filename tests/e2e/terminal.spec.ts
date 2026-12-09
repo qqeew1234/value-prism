@@ -56,7 +56,7 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.getByRole('button', { name: 'Open quick equity search' }).click();
     await page.getByPlaceholder('Search ticker, FIGI, or company…').fill('toyota');
     // Modal hit accessible name concatenates ticker+name without separator (unique vs treemap tile).
-    const hit = page.getByRole('button', { name: /7203Toyota Motor Corporation/ });
+    const hit = page.getByRole('option', { name: /7203Toyota Motor Corporation/ });
     await expect(hit).toBeVisible();
     await hit.click();
     await expect(page).toHaveURL(/\/stocks\//);
@@ -117,10 +117,25 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.getByRole('button', { name: 'Open quick equity search' }).click();
     const searchInput = page.getByPlaceholder('Search ticker, FIGI, or company…');
     await searchInput.fill('IWVL');
-    await expect(page.getByRole('button', { name: /IWVLiShares Edge MSCI World Value/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /IWVLiShares Edge MSCI World Value/ })).toBeVisible();
     await searchInput.press('Enter');
     await expect(page).toHaveURL(/\/etfs\/IWVL$/);
 
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('renders primary views at a mobile viewport without page-level horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/screener');
+    await expect(page.getByText('Multi-Exchange Developed Value Screener')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+  });
+
+  test('shows a retryable error state instead of an infinite skeleton when the pulse API fails', async ({ page }) => {
+    await page.route('**/api/pulse', (route) => route.abort());
+    await page.goto('/');
+    await expect(page.getByText('Failed to load data. Please check your connection and try again.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 });

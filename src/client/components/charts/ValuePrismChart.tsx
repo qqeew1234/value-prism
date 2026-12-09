@@ -417,7 +417,17 @@ export function ValuePrismChart({
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full" style={{ minHeight: 360 }} />
+      <div
+        ref={containerRef}
+        className="w-full"
+        style={{ minHeight: 360 }}
+        role="img"
+        aria-label={
+          isBenchmarkMode
+            ? `Relative return chart versus ${benchmarkSeries?.etfTicker ?? 'benchmark'}, ${range} range`
+            : `Price and volume chart (${currency}), ${range} range, ${bars.length} daily bars`
+        }
+      />
     </div>
   );
 }

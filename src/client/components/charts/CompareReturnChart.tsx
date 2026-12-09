@@ -170,7 +170,15 @@ export function CompareReturnChart({ items, range, onRangeChange, title }: Compa
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full" style={{ minHeight: 340 }} />
+      <div
+        ref={containerRef}
+        className="w-full"
+        style={{ minHeight: 340 }}
+        role="img"
+        aria-label={`${title}: ${items
+          .map((it) => `${it.primaryListing.localTicker} ${it.periodReturnPct.toFixed(1)}%`)
+          .join(', ')}`}
+      />
     </div>
   );
 }

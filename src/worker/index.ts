@@ -1,6 +1,5 @@
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
-import { z } from 'zod';
 import {
   computeFactorPercentiles,
   computePairwiseEtfOverlap,
@@ -14,16 +13,35 @@ import { ValuePrismRepository } from './db/repository';
 import { createCacheStore, InMemoryCacheStore } from './lib/cache';
 import { logStructured } from './lib/logger';
 import {
-  extractSessionCookie,
   getDailyCopilotLimit,
   isProductionEnvironment,
   ProductionSecretError,
   resolveSessionSecret,
   SESSION_COOKIE_NAME,
   signSessionToken,
-  verifySessionToken,
-  type SessionUser,
 } from './lib/auth';
+import type { Env } from './env';
+import {
+  AuthSessionBodySchema,
+  BarsParamsSchema,
+  CompareParamsSchema,
+  CopilotBodySchema,
+  IngestHoldingsBodySchema,
+  PortfolioXRayBodySchema,
+  ScreenerParamsSchema,
+  SearchParamsSchema,
+  SyncJobBodySchema,
+  WireParamsSchema,
+} from './schemas';
+import {
+  getAuthenticatedUser,
+  resolveRequestedTier,
+  verifySyncTokenConstantTime,
+} from './lib/requestAuth';
+import { createHttpCacheMiddleware } from './middleware/cache';
+import { buildPrimaryListingMap, buildPrimaryTickerMap } from './lib/listings';
+
+export type { Env };
 import { fetchEcbFxRates } from './services/fx/frankfurter';
 import {
   createMarketDataProvider,
@@ -36,207 +54,9 @@ import { readGroundingQuota, streamCopilotResponse } from './services/gemini/cop
 import { analyzeValueTrap } from './services/gemini/valueTrapAnalyst';
 import { ALL_SYNC_STAGES, runDailyUniverseSync } from './services/sync/pipeline';
 
-export interface Env {
-  DB?: D1Database;
-  VALUE_PRISM_KV?: KVNamespace;
-  GEMINI_ENABLED?: string;
-  GEMINI_API_KEY?: string;
-  TWELVE_DATA_API_KEY?: string;
-  TWELVE_DATA_DAILY_CAP?: string;
-  TWELVE_DATA_MINUTE_CAP?: string;
-  EODHD_API_KEY?: string;
-  ALLOW_EODHD_ENTERPRISE?: string;
-  MARKETAUX_API_KEY?: string;
-  OPENFIGI_API_KEY?: string;
-  SEC_EDGAR_USER_AGENT?: string;
-  EDINET_API_KEY?: string;
-  ENABLE_LIVE_ETF_CSV?: string;
-  GROUNDING_MONTHLY_CAP?: string;
-  GROUNDING_DAILY_CAP?: string;
-  SYNC_ADMIN_TOKEN?: string;
-  SESSION_SECRET?: string;
-  /** Comma-separated allowlist of emails permitted to hold the `pro` Copilot tier. */
-  PRO_TIER_EMAILS?: string;
-  ENVIRONMENT?: string;
-}
 
-const AuthSessionBodySchema = z.object({
-  email: z.string().email().default('analyst@valueprism.app'),
-  displayName: z.string().min(1).max(60).default('Value Analyst'),
-  tier: z.enum(['free', 'pro']).default('free'),
-});
 
-const SyncJobBodySchema = z.object({
-  stages: z
-    .array(
-      z.enum([
-        'etf_holdings',
-        'fx_ecb',
-        'quotes',
-        'filings',
-        'news_gemini',
-        'value_trap_refresh',
-        'daily_briefing',
-      ]),
-    )
-    .optional(),
-  maxReportsRefresh: z.number().int().min(1).max(10).default(3),
-  maxQuoteCredits: z.number().int().min(1).max(20).default(7),
-  enableLiveEtfCsvFetch: z.boolean().optional(),
-  updateExistingOnly: z.boolean().default(true),
-});
 
-const IngestHoldingsBodySchema = z.object({
-  holdingsCsvByEtf: z
-    .record(
-      z.enum(['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV']),
-      z.string().min(20).max(6_000_000),
-    )
-    .refine((obj) => Object.keys(obj).length > 0, {
-      message: 'At least one ETF CSV payload is required',
-    }),
-  updateExistingOnly: z.boolean().default(true),
-});
-
-async function verifySyncTokenConstantTime(provided: string | undefined, expected: string): Promise<boolean> {
-  if (!provided) return false;
-  const enc = new TextEncoder();
-  const [aBuf, bBuf] = await Promise.all([
-    crypto.subtle.digest('SHA-256', enc.encode(provided)),
-    crypto.subtle.digest('SHA-256', enc.encode(expected)),
-  ]);
-  const a = new Uint8Array(aBuf);
-  const b = new Uint8Array(bBuf);
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a[i] ^ b[i];
-  }
-  return diff === 0;
-}
-
-/**
- * Session-verification helper with production fail-closed semantics: when `ENVIRONMENT=production`
- * runs without `SESSION_SECRET`, every session verifies as unauthenticated instead of trusting
- * tokens forged with the local development fallback secret.
- */
-async function getAuthenticatedUser(c: Context<{ Bindings: Env }>): Promise<SessionUser | null> {
-  const token = extractSessionCookie(c.req.header('cookie'));
-  try {
-    return await verifySessionToken(token, resolveSessionSecret(c.env));
-  } catch (error) {
-    if (error instanceof ProductionSecretError) return null;
-    throw error;
-  }
-}
-
-/** Seeded demo Pro analyst — the only self-serve Pro identity outside production. */
-const DEMO_PRO_TIER_EMAIL = 'pro.analyst@valueprism.app';
-
-/**
- * Prevents self-service Pro tier escalation: requests for `pro` are honored only for emails on the
- * `PRO_TIER_EMAILS` allowlist (or the seeded demo identity in non-production). Everyone else is
- * transparently downgraded to `free` instead of erroring, so the Copilot quota guard stays honest.
- */
-function resolveRequestedTier(
-  env: Env | undefined,
-  requestedTier: 'free' | 'pro',
-  email: string,
-): { tier: 'free' | 'pro'; downgraded: boolean } {
-  if (requestedTier !== 'pro') {
-    return { tier: 'free', downgraded: false };
-  }
-  const normalizedEmail = email.trim().toLowerCase();
-  const allowRaw = env?.PRO_TIER_EMAILS?.trim();
-  if (allowRaw) {
-    const allowed = allowRaw
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-      .includes(normalizedEmail);
-    return { tier: allowed ? 'pro' : 'free', downgraded: !allowed };
-  }
-  if (normalizedEmail === DEMO_PRO_TIER_EMAIL && !isProductionEnvironment(env)) {
-    return { tier: 'pro', downgraded: false };
-  }
-  return { tier: 'free', downgraded: true };
-}
-
-const ScreenerParamsSchema = z.object({
-  countries: z.string().optional(),
-  sectors: z.string().optional(),
-  regions: z.string().optional(),
-  etfs: z.string().optional(),
-  styles: z.string().optional(),
-  minOverlap: z.coerce.number().int().min(1).max(7).optional(),
-  minFScore: z.coerce.number().int().min(0).max(9).optional(),
-  maxFwdPe: z.coerce.number().positive().optional(),
-  maxPb: z.coerce.number().positive().optional(),
-  minFcfYield: z.coerce.number().optional(),
-  minShareholderYield: z.coerce.number().optional(),
-  thesisStatus: z.enum(['strengthening', 'intact', 'watch_caution', 'value_trap_risk']).optional(),
-  currency: z.enum(['NATIVE', 'USD']).default('NATIVE'),
-  sortBy: z
-    .enum([
-      'marketCapUsdBillions',
-      'fwdPe',
-      'pbRatio',
-      'evToCfo',
-      'fcfYieldPct',
-      'shareholderYieldPct',
-      'piotroskiFScore',
-      'etfOverlapCount',
-      'dayChangePct',
-    ])
-    .default('marketCapUsdBillions'),
-  sortDir: z.enum(['asc', 'desc']).default('desc'),
-  q: z.string().max(80).optional(),
-  watchlistOnly: z.coerce.boolean().optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(100),
-  offset: z.coerce.number().int().min(0).default(0),
-});
-
-const SearchParamsSchema = z.object({
-  q: z.string().max(80).default(''),
-  limit: z.coerce.number().int().min(1).max(50).default(12),
-});
-
-const BarsParamsSchema = z.object({
-  listingId: z.string().optional(),
-  range: z.enum(['1M', '3M', '6M', '1Y']).default('6M'),
-  benchmarkEtf: z.string().max(10).optional(),
-});
-
-const PortfolioXRayBodySchema = z.object({
-  allocations: z
-    .array(
-      z.object({
-        ticker: z.string().min(1).max(10),
-        weightPct: z.number().min(0).max(100),
-      }),
-    )
-    .min(1)
-    .max(7),
-});
-
-const CompareParamsSchema = z.object({
-  figis: z.string().min(1),
-  range: z.enum(['1M', '3M', '6M', '1Y']).default('6M'),
-});
-
-const WireParamsSchema = z.object({
-  catalystType: z.string().optional(),
-  regime: z.enum(['SEC_EDGAR', 'JP_EDINET', 'UK_RNS', 'EU_ESAP']).optional(),
-  country: z.string().optional(),
-  sentiment: z.enum(['positive', 'negative', 'mixed', 'neutral']).optional(),
-  q: z.string().max(80).optional(),
-});
-
-const CopilotBodySchema = z.object({
-  figi: z.string().max(32).optional(),
-  query: z.string().min(2).max(800),
-  mode: z.enum(['standard', 'deep']).default('standard'),
-  enableGrounding: z.boolean().default(false),
-});
 
 /** Applies the shared security-header policy to a response's header set. */
 function applySecurityHeaders(c: Context<{ Bindings: Env }>, target?: Headers): void {
@@ -245,36 +65,6 @@ function applySecurityHeaders(c: Context<{ Bindings: Env }>, target?: Headers): 
   for (const [name, value] of Object.entries(headers)) {
     destination.set(name, value);
   }
-}
-
-const HTTP_CACHE_TTL_SECONDS = 300;
-const L1_HTTP_CACHE_TTL_SECONDS = 60;
-const PUBLIC_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
-
-/**
- * Public, user-independent read paths eligible for multi-tier HTTP response caching.
- * Deliberately excludes: /api/health (live audit), /api/screener?watchlistOnly=true (per-user),
- * /api/auth/* and /api/watchlist* (per-user), /api/copilot (SSE, POST), /api/sync/*, and all mutations.
- */
-function isCacheableReadPath(path: string, url: URL): boolean {
-  if (
-    path === '/api/pulse' ||
-    path === '/api/etfs' ||
-    path === '/api/wire' ||
-    path === '/api/search' ||
-    path === '/api/compare'
-  ) {
-    return true;
-  }
-  if (path === '/api/screener') {
-    const wl = url.searchParams.get('watchlistOnly');
-    return wl !== 'true' && wl !== '1';
-  }
-  if (path.startsWith('/api/etfs/')) return true;
-  if (path.startsWith('/api/stocks/')) {
-    return !path.endsWith('/forensic-audit');
-  }
-  return false;
 }
 
 export function createApp() {
@@ -288,52 +78,9 @@ export function createApp() {
     applySecurityHeaders(c);
   });
 
-  // Multi-tier cache for public read endpoints:
-  // L1 isolate-local memory (60s) -> L2 Cloudflare KV (300s when bound) + browser/edge Cache-Control.
-  // Only successful JSON GET responses are stored; errors and personalized/mutating routes never enter.
+  // Multi-tier cache for public read endpoints (see middleware/cache.ts).
   const l1HttpCache = new InMemoryCacheStore();
-
-  app.use('/api/*', async (c, next) => {
-    const url = new URL(c.req.url);
-    if (c.req.method !== 'GET' || !isCacheableReadPath(c.req.path, url) || c.req.header('authorization')) {
-      await next();
-      return;
-    }
-    const cacheKey = `http-cache:${url.pathname}${url.search}`;
-
-    let cached = await l1HttpCache.get(cacheKey);
-    if (cached === null && c.env?.VALUE_PRISM_KV) {
-      const kvCache = createCacheStore(c.env.VALUE_PRISM_KV);
-      cached = await kvCache.get(cacheKey);
-      if (cached !== null) {
-        await l1HttpCache.put(cacheKey, cached, L1_HTTP_CACHE_TTL_SECONDS);
-      }
-    }
-
-    if (cached !== null) {
-      return c.body(cached, 200, {
-        'Content-Type': 'application/json',
-        'X-Cache': 'HIT',
-        'Cache-Control': PUBLIC_CACHE_CONTROL,
-      });
-    }
-
-    await next();
-    if (c.res.status === 200 && (c.res.headers.get('content-type') ?? '').includes('application/json')) {
-      try {
-        const body = await c.res.clone().text();
-        await l1HttpCache.put(cacheKey, body, L1_HTTP_CACHE_TTL_SECONDS);
-        if (c.env?.VALUE_PRISM_KV) {
-          const kvCache = createCacheStore(c.env.VALUE_PRISM_KV);
-          await kvCache.put(cacheKey, body, HTTP_CACHE_TTL_SECONDS);
-        }
-        c.res.headers.set('X-Cache', 'MISS');
-        c.res.headers.set('Cache-Control', PUBLIC_CACHE_CONTROL);
-      } catch {
-        // Cache writes are best-effort; a failed put must never fail the response.
-      }
-    }
-  });
+  app.use('/api/*', createHttpCacheMiddleware(l1HttpCache));
 
   // JSON 404 for unknown API routes (the worker only ever sees /api/*; SPA fallback is handled
   // by Workers Static Assets). Keeps error responses machine-readable for clients and monitors.
@@ -421,58 +168,49 @@ export function createApp() {
     });
   });
 
+  app.get('/api/anchor-etfs', async (c) => {
+    const repo = new ValuePrismRepository(c.env?.DB);
+    const etfs = await repo.getAnchorEtfRibbon();
+    return c.json({ etfs, universeNotice: UNIVERSE_ATTRIBUTION_NOTICE });
+  });
+
   app.get('/api/etfs', async (c) => {
     const repo = new ValuePrismRepository(c.env?.DB);
-    const [etfs, securities, holdings, listings, diffs] = await Promise.all([
+    const [etfs, sectorBreakdownByEtfRaw, consensusSecurities, holdingsCounts, diffs] = await Promise.all([
       repo.getAnchorEtfs(),
-      repo.getAllSecurities(),
-      repo.getAllHoldings(),
-      repo.getAllListings(),
+      repo.getEtfSectorBreakdown(),
+      repo.getConsensusSecurities(3),
+      repo.getEtfHoldingsCounts(),
       repo.getRebalancingDiffs(),
     ]);
 
-    const secMap = new Map(securities.map((s) => [s.id, s]));
-    const primaryListingMap = new Map<string, string>();
-    for (const l of listings) {
-      if (l.isPrimary || !primaryListingMap.has(l.securityId)) {
-        primaryListingMap.set(l.securityId, l.localTicker);
-      }
-    }
-
     const sectorBreakdownByEtf: Record<string, Array<{ sector: string; weightPct: number }>> = {};
     for (const etf of etfs) {
-      const etfHoldings = holdings.filter((h) => h.etfTicker === etf.ticker);
-      const totals = new Map<string, number>();
-      let sumWeight = 0;
-      for (const h of etfHoldings) {
-        const sec = secMap.get(h.securityId);
-        if (!sec) continue;
-        totals.set(sec.gicsSector, (totals.get(sec.gicsSector) ?? 0) + h.weightPct);
-        sumWeight += h.weightPct;
-      }
-      sectorBreakdownByEtf[etf.ticker] = Array.from(totals.entries())
-        .map(([sector, w]) => ({
-          sector,
-          weightPct: sumWeight > 0 ? Number(((w / sumWeight) * 100).toFixed(1)) : 0,
-        }))
-        .sort((a, b) => b.weightPct - a.weightPct);
+      sectorBreakdownByEtf[etf.ticker] = sectorBreakdownByEtfRaw[etf.ticker] ?? [];
     }
 
-    const consensusHoldings = securities
-      .filter((s) => s.etfOverlapCount >= 3)
-      .sort((a, b) => b.etfOverlapCount - a.etfOverlapCount || b.marketCapUsdBillions - a.marketCapUsdBillions)
-      .map((s) => ({
-        ...s,
-        primaryTicker: primaryListingMap.get(s.id) ?? '',
-        etfWeights: holdings
-          .filter((h) => h.securityId === s.id)
-          .map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct }))
-          .sort((a, b) => b.weightPct - a.weightPct),
-      }));
+    const consensusIds = consensusSecurities.map((s) => s.id);
+    const [consensusListings, consensusHoldingsRows] = await Promise.all([
+      repo.getListingsForSecurities(consensusIds),
+      repo.getHoldingsForSecurities(consensusIds),
+    ]);
+    const primaryListingMap = buildPrimaryTickerMap(consensusListings);
+    const holdingsBySecurity = new Map<string, Array<{ etfTicker: string; weightPct: number }>>();
+    for (const h of consensusHoldingsRows) {
+      const rows = holdingsBySecurity.get(h.securityId) ?? [];
+      rows.push({ etfTicker: h.etfTicker, weightPct: h.weightPct });
+      holdingsBySecurity.set(h.securityId, rows);
+    }
+
+    const consensusHoldings = consensusSecurities.map((s) => ({
+      ...s,
+      primaryTicker: primaryListingMap.get(s.id) ?? '',
+      etfWeights: (holdingsBySecurity.get(s.id) ?? []).sort((a, b) => b.weightPct - a.weightPct),
+    }));
 
     const etfsWithCounts = etfs.map((etf) => ({
       ...etf,
-      indexedHoldingsCount: holdings.filter((h) => h.etfTicker === etf.ticker).length,
+      indexedHoldingsCount: holdingsCounts[etf.ticker] ?? 0,
     }));
 
     return c.json({
@@ -492,12 +230,7 @@ export function createApp() {
       repo.getAllSecurities(),
       repo.getAllListings(),
     ]);
-    const primaryTickerBySecId = new Map<string, string>();
-    for (const l of listings) {
-      if (l.isPrimary || !primaryTickerBySecId.has(l.securityId)) {
-        primaryTickerBySecId.set(l.securityId, l.localTicker);
-      }
-    }
+    const primaryTickerBySecId = buildPrimaryTickerMap(listings);
     const overlap = computePairwiseEtfOverlap(etfs, holdings, securities, primaryTickerBySecId);
     return c.json({
       ...overlap,
@@ -523,12 +256,7 @@ export function createApp() {
       repo.getAllSecurities(),
       repo.getAllListings(),
     ]);
-    const primaryTickerBySecId = new Map<string, string>();
-    for (const l of listings) {
-      if (l.isPrimary || !primaryTickerBySecId.has(l.securityId)) {
-        primaryTickerBySecId.set(l.securityId, l.localTicker);
-      }
-    }
+    const primaryTickerBySecId = buildPrimaryTickerMap(listings);
     const result = computePortfolioXRay(
       parsed.data.allocations,
       etfs,
@@ -600,12 +328,7 @@ export function createApp() {
     ]);
 
     const secMap = new Map(securities.map((s) => [s.id, s]));
-    const primaryBySec = new Map<string, (typeof listings)[number]>();
-    for (const l of listings) {
-      if (l.isPrimary || !primaryBySec.has(l.securityId)) {
-        primaryBySec.set(l.securityId, l);
-      }
-    }
+    const primaryBySec = buildPrimaryListingMap(listings);
 
     // Repository returns this ETF's holdings pre-sorted by weight (descending).
     const etfHoldingsRaw = holdings;
@@ -873,7 +596,7 @@ export function createApp() {
     const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
     const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
 
-    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, allUniverse, groundingQuota] =
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, sectorSecurities, groundingQuota] =
       await Promise.all([
         repo.getListingsForSecurity(security.id),
         repo.getHoldingsForSecurity(security.id),
@@ -881,24 +604,21 @@ export function createApp() {
         repo.getNewsClusters(security.id),
         repo.getFilings(security.id),
         fetchEcbFxRates(cache),
-        repo.getAllSecurities(),
+        repo.getSecuritiesBySector(security.gicsSector),
         readGroundingQuota(cache, monthlyCap, dailyCap),
       ]);
-    const securities = allUniverse
-      .filter((s) => s.gicsSector === security.gicsSector)
-      .sort((a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions);
+    const securities = [...sectorSecurities].sort(
+      (a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions,
+    );
+    // Percentile fallback sample is only needed when the sector cohort is too small.
+    const allUniverse = securities.length >= 4 ? securities : await repo.getAllSecurities();
     const peerIds = securities.map((p) => p.id);
     const [listings, reports] = await Promise.all([
       repo.getListingsForSecurities(peerIds),
       repo.getValueTrapReportsForSecurities(peerIds),
     ]);
 
-    const primaryBySec = new Map<string, (typeof listings)[number]>();
-    for (const l of listings) {
-      if (l.isPrimary || !primaryBySec.has(l.securityId)) {
-        primaryBySec.set(l.securityId, l);
-      }
-    }
+    const primaryBySec = buildPrimaryListingMap(listings);
 
     const sectorPeers = securities.map((p) => {
       const primary = primaryBySec.get(p.id);

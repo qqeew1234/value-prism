@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Grid3X3 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
-import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { useApiResource } from '@/client/lib/useApiResource';
+import { EmptyState, ErrorState, PageSkeleton } from '@/client/components/AsyncState';
 import { PortfolioXRayCard } from '@/client/components/etf/PortfolioXRayCard';
 import { formatMultiple, formatPct } from '@/shared/currency';
 import type { AnchorEtf, EtfPairOverlap, RebalancingDiff, Security } from '@/shared/types';
@@ -21,25 +22,19 @@ interface OverlapResponse {
 
 export function EtfsPage() {
   const { t } = useI18n();
-  const [data, setData] = useState<EtfsResponse | null>(() => peekCachedJson<EtfsResponse>('/api/etfs'));
-  const [overlap, setOverlap] = useState<OverlapResponse | null>(() =>
-    peekCachedJson<OverlapResponse>('/api/etfs/overlap'),
-  );
+  const {
+    data,
+    error: etfsError,
+    refetch: refetchEtfs,
+  } = useApiResource<EtfsResponse>('/api/etfs');
+  const { data: overlap, error: overlapError, refetch: refetchOverlap } =
+    useApiResource<OverlapResponse>('/api/etfs/overlap');
   const [overlapMode, setOverlapMode] = useState<'weight' | 'count'>('weight');
   const [selectedPair, setSelectedPair] = useState<{ a: string; b: string }>({ a: 'IWVL', b: 'EFV' });
 
-  useEffect(() => {
-    cachedFetchJson<EtfsResponse>('/api/etfs')
-      .then((d) => setData(d))
-      .catch(() => {});
-
-    cachedFetchJson<OverlapResponse>('/api/etfs/overlap')
-      .then((d) => setOverlap(d))
-      .catch(() => {});
-  }, []);
-
   if (!data) {
-    return <div className="h-96 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />;
+    if (etfsError) return <ErrorState message={etfsError.message} onRetry={refetchEtfs} />;
+    return <PageSkeleton />;
   }
 
   return (
@@ -128,6 +123,9 @@ export function EtfsPage() {
       <PortfolioXRayCard etfs={data.etfs} />
 
       {/* 7x7 Pairwise ETF Overlap Heatmap Matrix */}
+      {!overlap && overlapError && (
+        <ErrorState compact message={overlapError.message} onRetry={refetchOverlap} />
+      )}
       {overlap && (
         <section
           className="rounded-xl border p-5 space-y-4"
@@ -159,6 +157,7 @@ export function EtfsPage() {
                 <button
                   key={modeKey}
                   type="button"
+                  aria-pressed={overlapMode === modeKey}
                   onClick={() => setOverlapMode(modeKey)}
                   className="px-2.5 py-1 rounded-md font-semibold cursor-pointer"
                   style={{
@@ -256,12 +255,12 @@ export function EtfsPage() {
                     — {t('etfs.sharedHoldings')} ({pair.sharedCount})
                   </span>
                   <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-                    Weight Overlap {pair.weightOverlapPct.toFixed(1)}% · Count Overlap {pair.countOverlapPct.toFixed(1)}%
+                    {t('etfs.weightOverlapLabel')} {pair.weightOverlapPct.toFixed(1)}% · {t('etfs.countOverlapLabel')} {pair.countOverlapPct.toFixed(1)}%
                   </span>
                 </div>
                 {pair.sharedHoldings.length === 0 ? (
                   <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                    No shared indexed holdings between {pair.etfA} and {pair.etfB}.
+                    {t('etfs.noSharedPrefix')} {pair.etfA} ∩ {pair.etfB}.
                   </div>
                 ) : (
                   <div className="flex flex-wrap gap-2">
@@ -300,10 +299,10 @@ export function EtfsPage() {
       >
         <div>
           <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-            Methodology Exposure Split: Sector-Relative Enhanced Value vs. Deep Absolute Value
+            {t('etfs.methodologyTitle')}
           </h2>
           <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-            Notice how MSCI Enhanced Value (IWVL/VLUE) tilts heavily into Information Technology, while DFIV/EFV tilt toward Financials and Energy.
+            {t('etfs.methodologyBody')}
           </p>
         </div>
 
@@ -346,10 +345,11 @@ export function EtfsPage() {
         >
           <div className="px-5 py-3.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
             <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-              Consensus Global Value Holdings (Overlap ≥ 3 Anchor ETFs)
+              {t('etfs.consensusTitle')}
             </h2>
           </div>
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {data.consensusHoldings.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {data.consensusHoldings.slice(0, 10).map((sec) => (
               <div key={sec.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -383,10 +383,11 @@ export function EtfsPage() {
         >
           <div className="px-5 py-3.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
             <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-              May / Nov Rebalancing Diff Tracker
+              {t('etfs.rebalancingTitle')}
             </h2>
           </div>
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {data.rebalancingDiffs.length === 0 && <EmptyState message={t('common.empty')} compact />}
             {data.rebalancingDiffs.map((d) => {
               const positive = d.weightDeltaPct >= 0;
               return (

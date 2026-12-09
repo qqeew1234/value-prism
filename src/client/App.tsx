@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Route, Routes, useLocation } from 'react-router-dom';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { ThemeProvider } from './lib/theme';
 import { I18nProvider } from './lib/i18n';
 import { AuthProvider } from './lib/auth';
@@ -38,7 +39,7 @@ function RoutedViews() {
           <Route path="/etfs" element={<EtfsPage />} />
           <Route path="/etfs/:ticker" element={<EtfDetailPage />} />
           <Route path="/wire" element={<WirePage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>
     </LocalizedRouteErrorBoundary>

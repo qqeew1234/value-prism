@@ -2,25 +2,18 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, Copy, Check, Plus, Search, X, XCircle } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
-import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { fetchJson } from '@/client/lib/api';
+import { useApiResource } from '@/client/lib/useApiResource';
+import { ErrorState } from '@/client/components/AsyncState';
 import { CompareReturnChart, COMPARE_SERIES_COLORS } from '@/client/components/charts/CompareReturnChart';
 import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
-import type { CompareSecurityItem, Security } from '@/shared/types';
+import { PIOTROSKI_SIGNAL_ROWS } from '@/shared/piotroski';
+import type { CompareSecurityItem } from '@/shared/types';
 
 const DEFAULT_COMPARE_FIGIS = ['BBG001S5V8V9', 'BBG001S5K8S5', 'BBG001S5SJG6'];
 const ANCHOR_ETFS = ['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV'];
 
-const PIOTROSKI_ROWS: Array<{ key: keyof Security['piotroskiSignals']; label: string }> = [
-  { key: 'roaPositive', label: 'ROA > 0' },
-  { key: 'cfoPositive', label: 'CFO > 0' },
-  { key: 'roaImproving', label: 'ΔROA > 0' },
-  { key: 'accrualQuality', label: 'CFO > Net Income' },
-  { key: 'leverageDecreasing', label: 'Lower Leverage' },
-  { key: 'liquidityImproving', label: 'Higher Current Ratio' },
-  { key: 'noDilution', label: 'No Share Dilution' },
-  { key: 'grossMarginImproving', label: 'Higher Gross Margin' },
-  { key: 'assetTurnoverImproving', label: 'Higher Asset Turnover' },
-];
+
 
 interface SearchRow {
   shareClassFigi: string;
@@ -53,8 +46,15 @@ export function ComparePage() {
     return r === '1M' || r === '3M' || r === '6M' || r === '1Y' ? r : '6M';
   });
 
-  const [items, setItems] = useState<CompareSecurityItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const compareUrl =
+    figis.length >= 2 ? `/api/compare?figis=${encodeURIComponent(figis.join(','))}&range=${range}` : null;
+  const {
+    data: compareData,
+    error: compareError,
+    loading,
+    refetch: refetchCompare,
+  } = useApiResource<{ items?: CompareSecurityItem[] }>(compareUrl);
+  const items = compareData?.items ?? [];
   const [query, setQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchRow[]>([]);
   const [copied, setCopied] = useState(false);
@@ -67,43 +67,25 @@ export function ComparePage() {
   }, [figis, range, setSearchParams]);
 
   useEffect(() => {
-    if (figis.length < 2) return;
-    const url = `/api/compare?figis=${encodeURIComponent(figis.join(','))}&range=${range}`;
-    const cached = peekCachedJson<{ items?: CompareSecurityItem[] }>(url);
-    if (cached) {
-      setItems(cached.items ?? []);
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    cachedFetchJson<{ items?: CompareSecurityItem[] }>(url)
-      .then((data) => {
-        if (!cancelled) setItems(data.items ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setItems([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [figis, range]);
-
-  useEffect(() => {
     if (!query.trim()) {
       setSearchHits([]);
       return;
     }
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(query.trim())}&limit=8`)
-        .then((r) => r.json() as Promise<{ hits?: SearchRow[] }>)
+      fetchJson<{ hits?: SearchRow[] }>(`/api/search?q=${encodeURIComponent(query.trim())}&limit=8`, {
+        signal: controller.signal,
+      })
         .then((d) => setSearchHits((d.hits ?? []).filter((h) => !figis.includes(h.shareClassFigi))))
-        .catch(() => {});
+        .catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          setSearchHits([]);
+        });
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, figis]);
 
   const addFigi = (figi: string) => {
@@ -351,7 +333,9 @@ export function ComparePage() {
         )}
       </section>
 
-      {loading && items.length === 0 ? (
+      {compareError && items.length === 0 ? (
+        <ErrorState message={compareError.message} onRetry={refetchCompare} />
+      ) : loading && items.length === 0 ? (
         <div className="h-80 rounded-xl animate-pulse" style={{ background: 'var(--bg-surface-subtle)' }} />
       ) : (
         <>
@@ -449,7 +433,7 @@ export function ComparePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {PIOTROSKI_ROWS.map((sig) => (
+                    {PIOTROSKI_SIGNAL_ROWS.map((sig) => (
                       <tr key={sig.key}>
                         <td className="py-2 px-4 font-medium" style={{ color: 'var(--ink-secondary)' }}>
                           {sig.label}

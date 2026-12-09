@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
@@ -18,7 +18,8 @@ import {
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
-import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { fetchJson } from '@/client/lib/api';
+import { useApiResource } from '@/client/lib/useApiResource';
 import {
   PUBLISHER_EXCLUSION_DISCLAIMER,
   TRADINGVIEW_ATTRIBUTION_URL,
@@ -39,37 +40,69 @@ interface QuickSearchRow {
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
-  const { authenticated, user, geminiEnabled, signInAsTier, signOut } = useAuth();
+  const { authenticated, user, geminiEnabled, authError, signInAsTier, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const [etfs, setEtfs] = useState<AnchorEtf[]>(() => peekCachedJson<{ etfs?: AnchorEtf[] }>('/api/pulse')?.etfs ?? []);
+  useEffect(() => {
+    const path = location.pathname;
+    const label = path.startsWith('/screener')
+      ? t('nav.screener')
+      : path.startsWith('/compare')
+        ? t('nav.compare')
+        : path.startsWith('/stocks/')
+          ? t('route.workbench')
+          : path.startsWith('/etfs')
+            ? t('nav.etfs')
+            : path.startsWith('/wire')
+              ? t('nav.wire')
+              : t('nav.pulse');
+    document.title = `Value Prism — ${label}`;
+  }, [location.pathname, t]);
+
+  const { data: ribbonData } = useApiResource<{
+    etfs?: Array<Pick<AnchorEtf, 'ticker' | 'name' | 'priceUsd' | 'dayChangePct' | 'weightedPe'>>;
+  }>('/api/anchor-etfs');
+  const etfs = ribbonData?.etfs ?? [];
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRows, setSearchRows] = useState<QuickSearchRow[]>([]);
   const [searchEtfHits, setSearchEtfHits] = useState<SearchEtfHit[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
+  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    cachedFetchJson<{ etfs?: AnchorEtf[] }>('/api/pulse')
-      .then((data) => {
-        if (data.etfs) setEtfs(data.etfs);
-      })
-      .catch(() => {});
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery('');
+    searchTriggerRef.current?.focus();
   }, []);
 
   useEffect(() => {
     if (!searchOpen) return;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`)
-        .then((r) => r.json() as Promise<{ hits?: QuickSearchRow[]; etfHits?: SearchEtfHit[] }>)
+      fetchJson<{ hits?: QuickSearchRow[]; etfHits?: SearchEtfHit[] }>(
+        `/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`,
+        { signal: controller.signal },
+      )
         .then((data) => {
           setSearchRows(data.hits ?? []);
           setSearchEtfHits(data.etfHits ?? []);
+          setSearchError(null);
           setActiveSearchIdx(0);
         })
-        .catch(() => {});
+        .catch((err: unknown) => {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          setSearchRows([]);
+          setSearchEtfHits([]);
+          setSearchError(err instanceof Error ? err.message : 'Search failed.');
+        });
     }, 120);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [searchOpen, searchQuery]);
 
   useEffect(() => {
@@ -78,12 +111,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         e.preventDefault();
         setSearchOpen((v) => !v);
       } else if (e.key === 'Escape') {
-        setSearchOpen(false);
+        closeSearch();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [closeSearch]);
 
   const filteredSearch = searchRows;
   const totalSearchItems = searchEtfHits.length + filteredSearch.length;
@@ -92,15 +125,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (index < searchEtfHits.length) {
       const etfHit = searchEtfHits[index];
       if (!etfHit) return;
-      setSearchOpen(false);
-      setSearchQuery('');
+      closeSearch();
       navigate(`/etfs/${etfHit.ticker}`);
       return;
     }
     const secHit = filteredSearch[index - searchEtfHits.length];
     if (!secHit) return;
-    setSearchOpen(false);
-    setSearchQuery('');
+    closeSearch();
     navigate(`/stocks/${secHit.shareClassFigi}`);
   };
 
@@ -121,7 +152,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-10 flex items-center gap-5 whitespace-nowrap text-xs">
           <span className="font-semibold uppercase tracking-wider shrink-0" style={{ color: 'var(--ink-muted)' }}>
-            7 Anchor ETFs
+            {t('shell.anchorRibbon')}
           </span>
           {etfs.map((etf) => {
             const pos = etf.dayChangePct >= 0;
@@ -216,7 +247,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
 
             <button
+              ref={searchTriggerRef}
               type="button"
+              aria-haspopup="dialog"
               onClick={() => setSearchOpen(true)}
               className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm cursor-pointer transition-colors"
               style={{
@@ -292,7 +325,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Mobile Nav Strip */}
         <div
-          className="flex md:hidden items-center justify-around border-t px-2 py-1.5"
+          className="flex md:hidden items-center justify-start sm:justify-around gap-1 overflow-x-auto border-t px-2 py-1.5"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           {navItems.map(({ to, label, icon: Icon, end }) => (
@@ -300,7 +333,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               key={to}
               to={to}
               end={end}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-md text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0"
               style={({ isActive }) => ({
                 background: isActive ? 'var(--accent-blue-soft)' : 'transparent',
                 color: isActive ? 'var(--accent-blue)' : 'var(--ink-secondary)',
@@ -312,6 +345,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </div>
       </header>
+
+      {authError && (
+        <div
+          role="alert"
+          className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-3 text-xs font-medium"
+          style={{ color: 'var(--negative-ink)' }}
+        >
+          {authError}
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
@@ -349,9 +392,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Quick Search Modal (Ctrl/Cmd + K) */}
       {searchOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('nav.search')}
           className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
           style={{ background: 'rgba(15, 23, 42, 0.45)' }}
-          onClick={() => setSearchOpen(false)}
+          onClick={closeSearch}
         >
           <div
             className="w-full max-w-lg rounded-xl border overflow-hidden"
@@ -367,6 +413,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               <input
                 type="text"
                 autoFocus
+                role="combobox"
+                aria-expanded={true}
+                aria-controls="quick-search-results"
+                aria-activedescendant={
+                  totalSearchItems > 0 ? `quick-search-option-${activeSearchIdx}` : undefined
+                }
+                aria-label={t('nav.search')}
+                autoComplete="off"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -387,7 +441,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
               <button
                 type="button"
-                onClick={() => setSearchOpen(false)}
+                onClick={closeSearch}
                 className="p-1 rounded cursor-pointer"
                 style={{ color: 'var(--ink-muted)' }}
                 aria-label="Close search"
@@ -395,18 +449,27 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="max-h-96 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div
+              id="quick-search-results"
+              role="listbox"
+              aria-label={t('nav.search')}
+              className="max-h-96 overflow-y-auto divide-y"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
               {searchEtfHits.length > 0 && (
                 <div>
                   <div
                     className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider"
                     style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-muted)' }}
                   >
-                    Anchor ETFs
+                    {t('nav.etfs')}
                   </div>
                   {searchEtfHits.map((etfHit, idx) => (
                     <button
                       key={etfHit.ticker}
+                      id={`quick-search-option-${idx}`}
+                      role="option"
+                      aria-selected={activeSearchIdx === idx}
                       type="button"
                       onMouseEnter={() => setActiveSearchIdx(idx)}
                       onClick={() => navigateSearchItem(idx)}
@@ -439,6 +502,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 return (
                   <button
                     key={row.shareClassFigi}
+                    id={`quick-search-option-${flatIdx}`}
+                    role="option"
+                    aria-selected={activeSearchIdx === flatIdx}
                     type="button"
                     onMouseEnter={() => setActiveSearchIdx(flatIdx)}
                     onClick={() => navigateSearchItem(flatIdx)}
@@ -464,11 +530,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </button>
                 );
               })}
-              {totalSearchItems === 0 && (
-                <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
-                  No developed-market value securities matched.
+              {searchError ? (
+                <div role="alert" className="px-4 py-6 text-center text-sm" style={{ color: 'var(--negative-ink)' }}>
+                  {searchError}
                 </div>
-              )}
+              ) : totalSearchItems === 0 ? (
+                <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
+                  {t('shell.noSearchMatch')}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

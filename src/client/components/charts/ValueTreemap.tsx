@@ -72,6 +72,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
           <div className="inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}>
             <button
               type="button"
+              aria-pressed={groupBy === 'region'}
               onClick={() => setGroupBy('region')}
               className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
               style={{
@@ -83,6 +84,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
             </button>
             <button
               type="button"
+              aria-pressed={groupBy === 'gicsSector'}
               onClick={() => setGroupBy('gicsSector')}
               className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
               style={{
@@ -105,6 +107,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
               <button
                 key={id}
                 type="button"
+                aria-pressed={metric === id}
                 onClick={() => setMetric(id)}
                 className="px-2.5 py-1 rounded-md font-medium cursor-pointer"
                 style={{

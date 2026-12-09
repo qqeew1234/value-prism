@@ -1,8 +1,8 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 export type Locale = 'en' | 'ko';
 
-const DICTIONARY: Record<Locale, Record<string, string>> = {
+export const DICTIONARY: Record<Locale, Record<string, string>> = {
   en: {
     'nav.pulse': 'Global Pulse',
     'nav.screener': 'Value Screener',
@@ -38,6 +38,9 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'error.retry': 'Retry View',
     'error.home': 'Back to Global Pulse',
     'common.all': 'All',
+    'common.loadingFailed': 'Failed to load data. Please check your connection and try again.',
+    'common.retry': 'Retry',
+    'common.empty': 'No data available.',
     'thesis.strengthening': 'Strengthening',
     'thesis.intact': 'Intact',
     'thesis.watch_caution': 'Watch Caution',
@@ -142,6 +145,31 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'stock.yieldBreakdown': 'Shareholder Yield Breakdown (Dividend + Buyback)',
     'stock.factorRadar': 'Value Prism 5-Axis Quantitative Percentile',
     'stock.compareBtn': 'Compare',
+    'shell.anchorRibbon': '7 Anchor ETFs',
+    'shell.noSearchMatch': 'No developed-market value securities matched.',
+    'pulse.sessionHandoff': 'Session Handoff',
+    'pulse.topGainers': '1D Top Gainers',
+    'pulse.topDecliners': '1D Decliners',
+    'pulse.topYielders': 'Highest Shareholder Yield',
+    'pulse.deepValue': 'Deepest Value (F-Score ≥ 7)',
+    'pulse.primaryFilings': 'Primary Filings Feed',
+    'pulse.viewAll': 'View all',
+    'wire.filterLabel': 'Filter wire by ticker, company, or filing code',
+    'wire.catalystLabel': 'Catalyst type',
+    'wire.regimeLabel': 'Filing regime',
+    'copilot.inputLabel': 'Research query',
+    'etfs.methodologyTitle': 'Methodology Exposure Split: Sector-Relative Enhanced Value vs. Deep Absolute Value',
+    'etfs.methodologyBody': 'Notice how MSCI Enhanced Value (IWVL/VLUE) tilts heavily into Information Technology, while DFIV/EFV tilt toward Financials and Energy.',
+    'etfs.consensusTitle': 'Consensus Global Value Holdings (Overlap ≥ 3 Anchor ETFs)',
+    'etfs.rebalancingTitle': 'May / Nov Rebalancing Diff Tracker',
+    'etfs.weightOverlapLabel': 'Weight Overlap',
+    'etfs.countOverlapLabel': 'Count Overlap',
+    'etfs.noSharedPrefix': 'No shared indexed holdings between',
+    'notfound.title': 'Page not found',
+    'notfound.body': 'The route you requested does not exist in the terminal. Return to Global Pulse or open the Value Screener.',
+    'notfound.home': 'Back to Global Pulse',
+    'notfound.screener': 'Open Value Screener',
+    'route.workbench': 'Value-Trap Workbench',
   },
   ko: {
     'nav.pulse': '글로벌 펄스',
@@ -178,6 +206,9 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'error.retry': '화면 다시 시도',
     'error.home': '글로벌 펄스로 돌아가기',
     'common.all': '전체',
+    'common.loadingFailed': '데이터를 불러오지 못했습니다. 연결 상태를 확인하고 다시 시도해 주세요.',
+    'common.retry': '다시 시도',
+    'common.empty': '표시할 데이터가 없습니다.',
     'thesis.strengthening': '강화 중',
     'thesis.intact': '유지',
     'thesis.watch_caution': '주의 관찰',
@@ -282,6 +313,31 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'stock.yieldBreakdown': '주주환원율 분해 (배당 + 자사주 매입)',
     'stock.factorRadar': 'Value Prism 5축 정량 팩터 백분위',
     'stock.compareBtn': '종목 비교',
+    'shell.anchorRibbon': '앵커 ETF 7종',
+    'shell.noSearchMatch': '조건에 맞는 선진 가치주 종목이 없습니다.',
+    'pulse.sessionHandoff': '세션 브리핑',
+    'pulse.topGainers': '1일 상승 상위',
+    'pulse.topDecliners': '1일 하락 상위',
+    'pulse.topYielders': '주주환원율 상위',
+    'pulse.deepValue': '최저 밸류에이션 (F-Score ≥ 7)',
+    'pulse.primaryFilings': '주요 규제 공시',
+    'pulse.viewAll': '전체 보기',
+    'wire.filterLabel': '티커, 기업명 또는 공시 코드로 와이어 필터',
+    'wire.catalystLabel': '촉매 유형',
+    'wire.regimeLabel': '공시 관할',
+    'copilot.inputLabel': '리서치 질문',
+    'etfs.methodologyTitle': '방법론 노출 분해: 섹터 상대 강화 가치 vs 절대 딥 밸류',
+    'etfs.methodologyBody': 'MSCI Enhanced Value(IWVL/VLUE)는 정보기술 비중이 높은 반면 DFIV/EFV는 금융·에너지 비중이 높습니다.',
+    'etfs.consensusTitle': '컨센서스 글로벌 가치주 보유종목 (앵커 ETF 3개 이상 중복)',
+    'etfs.rebalancingTitle': '5월/11월 리밸런싱 변동 추적',
+    'etfs.weightOverlapLabel': '비중 중복률',
+    'etfs.countOverlapLabel': '종목 수 중복률',
+    'etfs.noSharedPrefix': '공유 보유종목 없음:',
+    'notfound.title': '페이지를 찾을 수 없음',
+    'notfound.body': '요청한 경로가 터미널에 존재하지 않습니다. 글로벌 펄스로 돌아가거나 가치주 스크리너를 여세요.',
+    'notfound.home': '글로벌 펄스로 돌아가기',
+    'notfound.screener': '가치주 스크리너 열기',
+    'route.workbench': '가치 함정 워크벤치',
   },
 };
 
@@ -306,7 +362,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     }
   });
 
-  const toggleLocale = () => {
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  const toggleLocale = useCallback(() => {
     setLocale((prev) => {
       const next: Locale = prev === 'en' ? 'ko' : 'en';
       try {
@@ -316,11 +376,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       }
       return next;
     });
-  };
+  }, []);
 
-  const t = (key: string) => DICTIONARY[locale][key] ?? DICTIONARY.en[key] ?? key;
+  const t = useCallback((key: string) => DICTIONARY[locale][key] ?? DICTIONARY.en[key] ?? key, [locale]);
 
-  return <I18nContext.Provider value={{ locale, toggleLocale, t }}>{children}</I18nContext.Provider>;
+  const value = useMemo(() => ({ locale, toggleLocale, t }), [locale, toggleLocale, t]);
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
 export function useI18n() {

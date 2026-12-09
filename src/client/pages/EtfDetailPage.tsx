@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { Fragment } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, SlidersHorizontal, Layers, Globe2, RefreshCw } from 'lucide-react';
 import { formatMultiple, formatPct } from '@/shared/currency';
 import { useI18n } from '@/client/lib/i18n';
-import { cachedFetchJson, peekCachedJson } from '@/client/lib/apiCache';
+import { useApiResource } from '@/client/lib/useApiResource';
+import { ErrorState, PageSkeleton } from '@/client/components/AsyncState';
+import { ThesisBadge } from '@/client/components/thesis/ThesisBadge';
 import type { AnchorEtf, ExchangeListing, RebalancingDiff, Security, ThesisStatus } from '@/shared/types';
 
 interface EtfHoldingRow extends Security {
@@ -24,60 +26,28 @@ interface EtfDetailResponse {
   peerEtfs: AnchorEtf[];
 }
 
-function thesisPill(status: ThesisStatus, t: (key: string) => string) {
-  if (status === 'strengthening') return { bg: 'var(--positive-soft)', ink: 'var(--positive-ink)', label: t('thesis.strengthening') };
-  if (status === 'intact') return { bg: 'var(--accent-blue-soft)', ink: 'var(--accent-blue)', label: t('thesis.intact') };
-  if (status === 'watch_caution') return { bg: 'var(--warning-soft)', ink: 'var(--warning-ink)', label: t('thesis.watch_caution') };
-  return { bg: 'var(--negative-soft)', ink: 'var(--negative-ink)', label: t('thesis.value_trap_risk') };
-}
-
 export function EtfDetailPage() {
   const { t } = useI18n();
   const { ticker } = useParams<{ ticker: string }>();
-  const url = ticker ? `/api/etfs/${encodeURIComponent(ticker)}` : '';
-  const [data, setData] = useState<EtfDetailResponse | null>(() =>
-    url ? peekCachedJson<EtfDetailResponse>(url) : null,
-  );
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!ticker) return;
-    const reqUrl = `/api/etfs/${encodeURIComponent(ticker)}`;
-    const cached = peekCachedJson<EtfDetailResponse>(reqUrl);
-    setData(cached);
-    setError(null);
-    let cancelled = false;
-    cachedFetchJson<EtfDetailResponse>(reqUrl)
-      .then((d) => {
-        if (!cancelled) setData(d);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : `ETF not found: ${ticker}`);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [ticker]);
+  const url = ticker ? `/api/etfs/${encodeURIComponent(ticker)}` : null;
+  const { data, error, refetch } = useApiResource<EtfDetailResponse>(url);
 
   if (error) {
     return (
-      <div className="rounded-xl border p-8 text-center space-y-3" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}>
-        <div className="text-base font-bold">{error}</div>
-        <Link to="/etfs" className="inline-flex items-center gap-1.5 text-sm font-semibold hover:underline" style={{ color: 'var(--accent-blue)' }}>
-          <ArrowLeft className="w-4 h-4" />
-          {t('etfDetail.backToList')}
-        </Link>
-      </div>
+      <Fragment>
+        <ErrorState message={error.message} onRetry={refetch} />
+        <div className="text-center mt-4">
+          <Link to="/etfs" className="inline-flex items-center gap-1.5 text-sm font-semibold hover:underline" style={{ color: 'var(--accent-blue)' }}>
+            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            {t('etfDetail.backToList')}
+          </Link>
+        </div>
+      </Fragment>
     );
   }
 
   if (!data) {
-    return (
-      <div className="space-y-4 animate-pulse">
-        <div className="h-32 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
-        <div className="h-80 rounded-xl" style={{ background: 'var(--bg-surface-subtle)' }} />
-      </div>
-    );
+    return <PageSkeleton />;
   }
 
   const { etf, sectorBreakdown, countryBreakdown, holdings, rebalancingDiffs, peerEtfs } = data;
@@ -267,7 +237,6 @@ export function EtfDetailPage() {
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {holdings.map((h) => {
-                const pill = thesisPill(h.thesisStatus, t);
                 return (
                   <tr key={h.id} style={{ height: 52 }}>
                     <td className="py-2.5 px-4">
@@ -296,9 +265,7 @@ export function EtfDetailPage() {
                     <td className="py-2.5 px-3 text-center font-mono-num font-bold">{h.piotroskiFScore}/9</td>
                     <td className="py-2.5 px-3 text-center font-mono-num text-xs">{h.etfOverlapCount}/7</td>
                     <td className="py-2.5 px-4">
-                      <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold" style={{ background: pill.bg, color: pill.ink }}>
-                        {pill.label}
-                      </span>
+                      <ThesisBadge status={h.thesisStatus} />
                     </td>
                   </tr>
                 );
