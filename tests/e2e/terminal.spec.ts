@@ -1,10 +1,26 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type ConsoleMessage } from '@playwright/test';
+
+/**
+ * The yunyun.page hub nav widget (index.html) renders a built-in fallback project list
+ * whose `ai.yunyun.page` icon currently fails DNS resolution. The browser logs a
+ * "Failed to load resource" console error for it, but the widget hides failed icons
+ * by design, so it is not an application error. Exclude only errors originating from
+ * yunyun.page resources; every other console error still fails these tests.
+ */
+function isYunyunWidgetResourceError(msg: ConsoleMessage): boolean {
+  try {
+    const { hostname } = new URL(msg.location().url);
+    return hostname === 'yunyun.page' || hostname.endsWith('.yunyun.page');
+  } catch {
+    return false;
+  }
+}
 
 test.describe('Value Prism Global Terminal E2E', () => {
   test('renders all 5 routes with zero console errors, TradingView v5 canvas & Gemini-disabled state', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (msg.type() === 'error' && !isYunyunWidgetResourceError(msg)) consoleErrors.push(msg.text());
     });
 
     // 1. Global Value Pulse (/)
@@ -81,7 +97,7 @@ test.describe('Value Prism Global Terminal E2E', () => {
   test('renders Pulse FX/Movers, ETF Overlap/X-Ray, Screener presets to Compare, Chart SMA/Area, and Ctrl+K ETF search', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (msg.type() === 'error' && !isYunyunWidgetResourceError(msg)) consoleErrors.push(msg.text());
     });
 
     // Pulse FX Strip & Market Movers

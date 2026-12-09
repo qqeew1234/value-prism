@@ -20,25 +20,37 @@ const BASE_SECURITY_HEADERS: Record<string, string> = {
 
 /**
  * SHA-256 (base64) of the exact inline theme-bootstrap `<script>` text in `index.html`.
- * CSP `script-src` allows only this inline script in production; editing that script
- * requires regenerating this hash (the static audit test fails with the expected hash on drift).
+ * CSP `script-src` allows only this inline script in production (plus the yunyun.page
+ * hub nav widget below); editing that script requires regenerating this hash (the static
+ * audit test fails with the expected hash on drift).
  */
 export const INLINE_THEME_SCRIPT_SHA256 = 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg=';
 
+/**
+ * Origin of the yunyun.page hub nav widget (`<script src="https://yunyun.page/nav.js">`
+ * in `index.html`). The widget is a Shadow-DOM custom element that loads its script from
+ * this origin, fetches `projects.json` from it, and renders hub/project icons from it and
+ * its sibling subdomains (`*.yunyun.page`) — hence the narrowly scoped allowances below.
+ * No other third-party origin is permitted by the production CSP.
+ */
+export const YUNYUN_HUB_ORIGIN = 'https://yunyun.page';
+
 export function buildContentSecurityPolicy(options: { production: boolean }): string {
   const scriptSrc = options.production
-    ? `'self' '${INLINE_THEME_SCRIPT_SHA256}'`
+    ? `'self' '${INLINE_THEME_SCRIPT_SHA256}' ${YUNYUN_HUB_ORIGIN}`
     : // Vite dev server injects inline HMR/React-preamble scripts and a ws:// socket.
       "'self' 'unsafe-inline' 'unsafe-eval'";
   return [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
-    // React inline style attributes need style-src-attr; <style> elements and stylesheets stay scoped.
-    "style-src-elem 'self' https://fonts.googleapis.com",
+    // React inline style attributes need style-src-attr. The yunyun.page nav widget injects a
+    // <style> element into its shadow root, which style-src-elem governs (a hash would break on
+    // any upstream nav.js CSS change), so style elements need 'unsafe-inline'; stylesheets stay scoped.
+    "style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "style-src-attr 'unsafe-inline'",
     "font-src 'self' https://fonts.gstatic.com",
-    "img-src 'self' data:",
-    "connect-src 'self'",
+    `img-src 'self' data: ${YUNYUN_HUB_ORIGIN} https://*.yunyun.page`,
+    `connect-src 'self' ${YUNYUN_HUB_ORIGIN}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

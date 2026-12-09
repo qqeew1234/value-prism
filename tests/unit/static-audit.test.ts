@@ -7,6 +7,7 @@ import {
   buildContentSecurityPolicy,
   buildSecurityHeaders,
   INLINE_THEME_SCRIPT_SHA256,
+  YUNYUN_HUB_ORIGIN,
 } from '@/shared/securityHeaders';
 import { SEED_HOLDINGS, SEED_LISTINGS, SEED_SECURITIES } from '@/worker/db/seedData';
 
@@ -115,6 +116,24 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
 
     // Content-hashed bundles stay immutable at the edge and in the browser.
     expect(content).toMatch(/\/assets\/\*[\s\S]*?Cache-Control: public, max-age=31536000, immutable/);
+  });
+
+  it('loads the yunyun.page hub nav widget with CSP origins scoped to that hub', () => {
+    expect(YUNYUN_HUB_ORIGIN).toBe('https://yunyun.page');
+
+    const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    expect(html).toContain(
+      '<script src="https://yunyun.page/nav.js" data-position="bottom-right" defer></script>',
+    );
+
+    // The widget's script, projects.json fetch, and hub/project icons must be allowed by
+    // the production CSP — and only from the yunyun.page hub origins.
+    const prodCsp = buildContentSecurityPolicy({ production: true });
+    expect(prodCsp).toContain(`script-src 'self' '${INLINE_THEME_SCRIPT_SHA256}' https://yunyun.page;`);
+    expect(prodCsp).toContain("connect-src 'self' https://yunyun.page;");
+    expect(prodCsp).toContain("img-src 'self' data: https://yunyun.page https://*.yunyun.page;");
+    // The widget's shadow-root <style> element is governed by style-src-elem.
+    expect(prodCsp).toContain("style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com;");
   });
 
   it('ships SEO metadata, a favicon, and robots.txt in the static shell', () => {

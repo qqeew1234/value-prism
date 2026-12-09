@@ -6,13 +6,17 @@
 # NOTE: the Content-Security-Policy script hash covers the inline theme-bootstrap <script> in
 # index.html. If you edit that script, regenerate the hash and update BOTH this file and
 # INLINE_THEME_SCRIPT_SHA256 in src/shared/securityHeaders.ts (the audit test fails on drift).
+# The CSP also allows the yunyun.page hub nav widget (nav.js script, projects.json fetch, and
+# hub/project icons on yunyun.page / *.yunyun.page; its shadow-root <style> element requires
+# 'unsafe-inline' in style-src-elem) — keep those allowances in sync with
+# YUNYUN_HUB_ORIGIN in src/shared/securityHeaders.ts.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg='; style-src-elem 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg=' https://yunyun.page; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://yunyun.page https://*.yunyun.page; connect-src 'self' https://yunyun.page; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 
 # Content-hashed bundles are immutable — cache them aggressively at the edge and browser.
 /assets/*
