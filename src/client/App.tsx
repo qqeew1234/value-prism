@@ -16,6 +16,9 @@ const StockWorkbenchPage = lazy(() =>
 const EtfsPage = lazy(() => import('./pages/EtfsPage').then((m) => ({ default: m.EtfsPage })));
 const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })));
 const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
+const SyncStatusPage = lazy(() =>
+  import('./pages/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage })),
+);
 
 function RouteFallback() {
   return (
@@ -39,6 +42,7 @@ function RoutedViews() {
           <Route path="/etfs" element={<EtfsPage />} />
           <Route path="/etfs/:ticker" element={<EtfDetailPage />} />
           <Route path="/wire" element={<WirePage />} />
+          <Route path="/sync" element={<SyncStatusPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>

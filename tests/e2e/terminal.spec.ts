@@ -154,4 +154,15 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await expect(page.getByText('Failed to load data. Please check your connection and try again.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
+
+  test('renders the sync status page with per-source operational status and last sync times', async ({ page }) => {
+    await page.goto('/sync');
+    await expect(page.getByRole('heading', { name: 'API Sync & Health Status' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Sync Status' })).toBeVisible();
+    await expect(page.getByText('Last checked').first()).toBeVisible();
+    await expect(page.getByText('ECB FX Reference Rates')).toBeVisible();
+    await expect(page.getByText('Google Gemini')).toBeVisible();
+    await expect(page.getByText('Last sync').first()).toBeVisible();
+    await expect(page.getByText('Recent Sync Runs')).toBeVisible();
+  });
 });

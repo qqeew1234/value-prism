@@ -6,6 +6,7 @@ import {
   GitCompareArrows,
   Layers,
   Newspaper,
+  RefreshCw,
   Search,
   Sun,
   Moon,
@@ -56,7 +57,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ? t('nav.etfs')
             : path.startsWith('/wire')
               ? t('nav.wire')
-              : t('nav.pulse');
+              : path.startsWith('/sync')
+                ? t('nav.syncStatus')
+                : t('nav.pulse');
     document.title = `Value Prism — ${label}`;
   }, [location.pathname, t]);
 
@@ -141,6 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: '/compare', label: t('nav.compare'), icon: GitCompareArrows, end: false },
     { to: '/etfs', label: t('nav.etfs'), icon: Layers, end: false },
     { to: '/wire', label: t('nav.wire'), icon: Newspaper, end: false },
+    { to: '/sync', label: t('nav.syncStatus'), icon: RefreshCw, end: false },
   ];
 
   return (

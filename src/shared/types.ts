@@ -285,6 +285,101 @@ export interface SyncRunRecord {
   stepSummary: SyncStageResult[];
 }
 
+export type SyncSourceStatus =
+  | 'operational'
+  | 'fallback'
+  | 'stale'
+  | 'error'
+  | 'skipped'
+  | 'not_configured'
+  | 'unknown';
+
+export type SyncOverallStatus = 'operational' | 'degraded' | 'outage' | 'unknown';
+
+/** Latest stored-data timestamps/counts used as sync evidence (never the data itself). */
+export interface SyncStoreEvidence {
+  fxAsOfDate: string | null;
+  latestFilingAtByRegime: Record<string, string | null>;
+  filingCountByRegime: Record<string, number>;
+  latestNewsAt: string | null;
+  latestHoldingAsOf: string | null;
+  latestEtfSyncedAt: string | null;
+  latestSecurityUpdatedAt: string | null;
+  latestBriefingAsOf: string | null;
+  latestValueTrapAt: string | null;
+  counts: {
+    securities: number;
+    listings: number;
+    holdings: number;
+    filings: number;
+    newsClusters: number;
+    fxRates: number;
+    valueTrapReports: number;
+  };
+}
+
+export interface SyncSourceHealth {
+  id: string;
+  name: string;
+  group: string;
+  provider: string;
+  stage: SyncStage | null;
+  configured: boolean;
+  status: SyncSourceStatus;
+  /** Last successful (ok/fallback) stage completion, ISO timestamp. */
+  lastSyncAt: string | null;
+  /** Last run that included the stage, regardless of outcome. */
+  lastAttemptAt: string | null;
+  lastStageStatus: SyncStageResult['status'] | null;
+  lastCount: number | null;
+  lastDetail: string | null;
+  lastDurationMs: number | null;
+  /** Latest data timestamp actually stored (may be a date-only YYYY-MM-DD). */
+  evidenceAt: string | null;
+  evidenceCount: number | null;
+  ageMs: number | null;
+  staleAfterMs: number | null;
+  detail: string;
+}
+
+export interface SyncHealthSummary {
+  total: number;
+  operational: number;
+  fallback: number;
+  stale: number;
+  error: number;
+  skipped: number;
+  notConfigured: number;
+  unknown: number;
+}
+
+export interface SyncHealthReport {
+  checkedAt: string;
+  overallStatus: SyncOverallStatus;
+  cronSchedule: string;
+  tokenProtected: boolean;
+  environment: string;
+  storage: { database: string; cache: string };
+  summary: SyncHealthSummary;
+  sources: SyncSourceHealth[];
+  marketDataQuota: {
+    dailyUsed: number;
+    dailyCap: number;
+    minuteUsed: number;
+    minuteCap: number;
+    restrictedExchanges: string[];
+  } | null;
+  groundingQuota: {
+    allowed: boolean;
+    monthlyUsed: number;
+    monthlyCap: number;
+    dailyUsed: number;
+    dailyCap: number;
+  } | null;
+  latestRun: SyncRunRecord | null;
+  recentRuns: SyncRunRecord[];
+}
+
 export interface EtfSharedHolding {
   securityId: string;
   shareClassFigi: string;

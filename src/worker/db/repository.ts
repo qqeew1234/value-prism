@@ -27,6 +27,7 @@ import type {
   SmaPoint,
   SyncRunRecord,
   SyncStageResult,
+  SyncStoreEvidence,
   ThesisStatus,
   ValueStyleTag,
   ValueTrapReport,
@@ -35,7 +36,9 @@ import { ensureBarsForListing, ensureDatabaseReady, rebuildFtsSearchIndex } from
 import { classifyValueStyleTags } from '@/worker/services/universe/etfHoldingsIngestor';
 import {
   SEED_ANCHOR_ETFS,
+  SEED_AS_OF_DATE,
   SEED_DAILY_BRIEFINGS,
+  SEED_ECB_FX_RATES,
   SEED_ECB_RATE_MAP,
   SEED_FILINGS,
   SEED_HOLDINGS,
@@ -1673,6 +1676,115 @@ export class ValuePrismRepository {
         briefing.asOfDate,
       )
       .run();
+  }
+
+  /**
+   * Latest stored-data timestamps and row counts per upstream source, used as
+   * evidence by GET /api/sync/health. Returns seed-derived values without a DB.
+   */
+  async getSyncEvidence(): Promise<SyncStoreEvidence> {
+    if (!this.db) {
+      const latestFilingAtByRegime: Record<string, string | null> = {};
+      const filingCountByRegime: Record<string, number> = {};
+      for (const f of SEED_FILINGS) {
+        filingCountByRegime[f.regime] = (filingCountByRegime[f.regime] ?? 0) + 1;
+        const prev = latestFilingAtByRegime[f.regime];
+        if (!prev || f.filedAt.localeCompare(prev) > 0) latestFilingAtByRegime[f.regime] = f.filedAt;
+      }
+      const maxOf = (values: string[]): string | null =>
+        values.reduce<string | null>((acc, v) => (acc === null || v.localeCompare(acc) > 0 ? v : acc), null);
+      return {
+        fxAsOfDate: SEED_AS_OF_DATE,
+        latestFilingAtByRegime,
+        filingCountByRegime,
+        latestNewsAt: maxOf(SEED_NEWS_CLUSTERS.map((n) => n.lastUpdatedAt)),
+        latestHoldingAsOf: maxOf(SEED_HOLDINGS.map((h) => h.asOfDate)),
+        latestEtfSyncedAt: maxOf(SEED_ANCHOR_ETFS.map((e) => e.lastSyncedAt)),
+        latestSecurityUpdatedAt: maxOf(SEED_SECURITIES.map((s) => s.updatedAt)),
+        latestBriefingAsOf: maxOf(SEED_DAILY_BRIEFINGS.map((b) => b.asOfDate)),
+        latestValueTrapAt: maxOf(SEED_VALUE_TRAP_REPORTS.map((r) => r.generatedAt)),
+        counts: {
+          securities: SEED_SECURITIES.length,
+          listings: SEED_LISTINGS.length,
+          holdings: SEED_HOLDINGS.length,
+          filings: SEED_FILINGS.length,
+          newsClusters: SEED_NEWS_CLUSTERS.length,
+          fxRates: SEED_ECB_FX_RATES.length,
+          valueTrapReports: SEED_VALUE_TRAP_REPORTS.length,
+        },
+      };
+    }
+
+    await this.init();
+    const db = this.db;
+    const scalar = async (sql: string): Promise<string | null> => {
+      const row = await db.prepare(sql).first<{ v: string | number | null }>();
+      return row?.v === null || row?.v === undefined ? null : String(row.v);
+    };
+
+    const [
+      fxAsOfDate,
+      latestNewsAt,
+      latestHoldingAsOf,
+      latestEtfSyncedAt,
+      latestSecurityUpdatedAt,
+      latestBriefingAsOf,
+      latestValueTrapAt,
+      filingsGrouped,
+      securitiesCount,
+      listingsCount,
+      holdingsCount,
+      filingsCount,
+      newsCount,
+      fxCount,
+      valueTrapCount,
+    ] = await Promise.all([
+      scalar('SELECT MAX(as_of_date) AS v FROM fx_rates'),
+      scalar('SELECT MAX(last_updated_at) AS v FROM news_event_clusters'),
+      scalar('SELECT MAX(as_of_date) AS v FROM etf_holding_snapshots'),
+      scalar('SELECT MAX(last_synced_at) AS v FROM anchor_etfs'),
+      scalar('SELECT MAX(updated_at) AS v FROM securities'),
+      scalar('SELECT MAX(as_of_date) AS v FROM daily_briefings'),
+      scalar('SELECT MAX(generated_at) AS v FROM value_trap_reports'),
+      db
+        .prepare('SELECT regime, MAX(filed_at) AS v, COUNT(*) AS c FROM regulatory_filings GROUP BY regime')
+        .all<{ regime: string; v: string | null; c: number }>(),
+      scalar('SELECT COUNT(*) AS v FROM securities'),
+      scalar('SELECT COUNT(*) AS v FROM exchange_listings'),
+      scalar('SELECT COUNT(*) AS v FROM etf_holding_snapshots'),
+      scalar('SELECT COUNT(*) AS v FROM regulatory_filings'),
+      scalar('SELECT COUNT(*) AS v FROM news_event_clusters'),
+      scalar('SELECT COUNT(*) AS v FROM fx_rates'),
+      scalar('SELECT COUNT(*) AS v FROM value_trap_reports'),
+    ]);
+
+    const latestFilingAtByRegime: Record<string, string | null> = {};
+    const filingCountByRegime: Record<string, number> = {};
+    for (const row of filingsGrouped.results) {
+      latestFilingAtByRegime[String(row.regime)] = row.v === null || row.v === undefined ? null : String(row.v);
+      filingCountByRegime[String(row.regime)] = Number(row.c) || 0;
+    }
+
+    return {
+      fxAsOfDate,
+      latestFilingAtByRegime,
+      filingCountByRegime,
+      latestNewsAt,
+      latestHoldingAsOf,
+      latestEtfSyncedAt,
+      latestSecurityUpdatedAt,
+      latestBriefingAsOf,
+      latestValueTrapAt,
+      counts: {
+        securities: Number(securitiesCount) || 0,
+        listings: Number(listingsCount) || 0,
+        holdings: Number(holdingsCount) || 0,
+        filings: Number(filingsCount) || 0,
+        newsClusters: Number(newsCount) || 0,
+        fxRates: Number(fxCount) || 0,
+        valueTrapReports: Number(valueTrapCount) || 0,
+      },
+    };
   }
 
   async recordSyncRun(run: SyncRunRecord): Promise<void> {

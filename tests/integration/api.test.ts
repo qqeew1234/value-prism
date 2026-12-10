@@ -235,6 +235,74 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(syncBody.fxUpdated).toBeGreaterThan(0);
     expect(syncBody.briefingsUpdated).toBe(1);
   });
+
+  it('GET /api/sync/health reports per-source status and last sync time without leaking secrets or caching', async () => {
+    const res = await app.request('/api/sync/health', undefined, {
+      GEMINI_ENABLED: 'false',
+      TWELVE_DATA_API_KEY: 'twelve-secret-marker',
+      MARKETAUX_API_KEY: 'marketaux-secret-marker',
+    } as Env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(res.headers.get('x-cache')).toBeNull();
+
+    const text = await res.text();
+    expect(text).not.toContain('twelve-secret-marker');
+    expect(text).not.toContain('marketaux-secret-marker');
+
+    const body = JSON.parse(text) as {
+      checkedAt: string;
+      overallStatus: string;
+      sources: Array<{
+        id: string;
+        status: string;
+        configured: boolean;
+        lastSyncAt: string | null;
+        lastAttemptAt: string | null;
+        evidenceAt: string | null;
+      }>;
+      summary: { total: number };
+      latestRun: unknown;
+      recentRuns: unknown[];
+    };
+    expect(Number.isNaN(Date.parse(body.checkedAt))).toBe(false);
+    expect(['operational', 'degraded', 'outage', 'unknown']).toContain(body.overallStatus);
+    expect(body.summary.total).toBe(body.sources.length);
+    expect(body.summary.total).toBeGreaterThanOrEqual(10);
+
+    const ids = body.sources.map((s) => s.id);
+    for (const expectedId of ['fx_ecb', 'quotes', 'etf_holdings', 'sec_edgar', 'japan_edinet', 'marketaux_news', 'gemini', 'value_trap_refresh', 'daily_briefing', 'openfigi', 'storage_d1', 'storage_kv']) {
+      expect(ids, `missing source ${expectedId}`).toContain(expectedId);
+    }
+    for (const source of body.sources) {
+      expect(source).toHaveProperty('lastSyncAt');
+      expect(source).toHaveProperty('lastAttemptAt');
+      expect(source).toHaveProperty('evidenceAt');
+      expect(source).toHaveProperty('configured');
+    }
+    // No batch run has executed in this in-memory instance yet.
+    expect(body.latestRun).toBeNull();
+    expect(body.recentRuns).toEqual([]);
+    expect(body.sources.find((s) => s.id === 'fx_ecb')?.lastSyncAt).toBeNull();
+    // Disabled Gemini must be reported as not configured, never operational.
+    expect(body.sources.find((s) => s.id === 'gemini')?.status).toBe('not_configured');
+  });
+
+  it('GET /api/sync/health stays available (degraded storage) when D1 evidence queries fail', async () => {
+    const explodingDb = {
+      prepare: () => {
+        throw new Error('boom-secret-marker');
+      },
+    } as unknown as NonNullable<Env['DB']>;
+    const res = await app.request('/api/sync/health', undefined, { DB: explodingDb } as Env);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('boom-secret-marker');
+    const body = JSON.parse(text) as {
+      sources: Array<{ id: string; status: string }>;
+    };
+    expect(body.sources.find((s) => s.id === 'storage_d1')?.status).toBe('error');
+  });
 });
 
 describe('Production Security Hardening (fail-closed guards)', () => {
