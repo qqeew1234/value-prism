@@ -53,15 +53,44 @@ async function fetchSingleEtfCsv(browser, target) {
       return null;
     }
 
-    // Locate official public CSV download anchor on the product page
-    const csvLink = page.locator('a[href*="fileType=csv"], a[href*="holdings"][href*="csv"]').first();
+    // Locate official public CSV download anchor on the product page.
+    // iShares renders this anchor aria-hidden / 0x0 (data-id="holdings-csv-link")
+    // for JS-triggered downloads, so locator.click() never becomes actionable:
+    // it hangs until its own timeout. The href itself is a plain public CSV URL.
+    const csvLink = page.locator('a[href*="fileType=csv"], a[href*="holdings"][href*="csv"], a[href$=".csv"]').first();
     if ((await csvLink.count()) === 0) {
       console.warn(`[ishares] ${target.ticker} skipped: no public CSV download link found on page`);
       return null;
     }
 
-    const downloadPromise = page.waitForEvent('download', { timeout: 20_000 });
-    await csvLink.click();
+    const csvHref = await csvLink.getAttribute('href');
+    if (!csvHref) {
+      console.warn(`[ishares] ${target.ticker} skipped: CSV download link has no href`);
+      return null;
+    }
+    const csvUrl = new URL(csvHref, page.url()).href;
+
+    // Strategy 1: GET the public CSV href directly in the same browser context
+    // (shares the product page's cookies; no click/download event involved).
+    try {
+      const res = await context.request.get(csvUrl, { timeout: 30_000 });
+      const csvText = res.ok() ? await res.text() : '';
+      if (isValidHoldingsCsv(csvText)) {
+        console.log(`[ishares] ${target.ticker} downloaded valid CSV (${csvText.length} bytes)`);
+        return csvText;
+      }
+      console.warn(`[ishares] ${target.ticker} direct CSV GET unusable (HTTP ${res.status()}); falling back to click`);
+    } catch (err) {
+      console.warn(`[ishares] ${target.ticker} direct CSV GET failed (${err instanceof Error ? err.message : String(err)}); falling back to click`);
+    }
+
+    // Strategy 2: click through for visible/legacy download links.
+    const downloadPromise = page.waitForEvent('download', { timeout: 15_000 });
+    // Attach a handler immediately: if click() outlasts the download timeout,
+    // the rejection would otherwise be unhandled and crash the process as an
+    // uncaught exception instead of reaching the catch below.
+    downloadPromise.catch(() => {});
+    await csvLink.click({ timeout: 10_000, force: true });
     const download = await downloadPromise;
     const downloadPath = await download.path();
     if (!downloadPath) {
@@ -78,7 +107,8 @@ async function fetchSingleEtfCsv(browser, target) {
     console.log(`[ishares] ${target.ticker} downloaded valid CSV (${csvText.length} bytes)`);
     return csvText;
   } catch (err) {
-    console.warn(`[ishares] ${target.ticker} skipped: ${err instanceof Error ? err.message : String(err)}`);
+    const reason = (err instanceof Error ? err.message : String(err)).split('\n')[0];
+    console.warn(`[ishares] ${target.ticker} skipped: ${reason}`);
     return null;
   } finally {
     await context.close();

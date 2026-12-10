@@ -47,6 +47,6 @@ jobs:
         env:
           VALUE_PRISM_WORKER_URL: ${{ secrets.VALUE_PRISM_WORKER_URL }}
           SYNC_ADMIN_TOKEN: ${{ secrets.SYNC_ADMIN_TOKEN }}
-          UPDATE_EXISTING_ONLY: ${{ inputs.update_existing_only != false && 'true' || 'false' }}
+          UPDATE_EXISTING_ONLY: ${{ (github.event_name != 'workflow_dispatch' || inputs.update_existing_only != false) && 'true' || 'false' }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
         run: node scripts/sync-ishares-csv.mjs
