@@ -900,7 +900,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
           }
 
           // Tier 0: gemini-decision-1 materiality gate (0 output tokens)
-          const gate = await evaluateNewsMateriality(`${article.title}\n${article.shortSnippet}`, clients);
+          const gate = await evaluateNewsMateriality(`${article.title}\n${article.shortSnippet}`, clients, cache);
           if (!gate.isFundamentalCatalyst) {
             newsGatedOut += 1;
             continue;
@@ -916,10 +916,11 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
               canonicalUrl: article.canonicalUrl,
             },
             clients,
+            cache,
           );
 
           // Tier 4: gemini-embedding-2 semantic vector
-          const embedding = await embedText(`${triage.englishHeadline} ${triage.aiSummaryBullets.join(' ')}`, clients);
+          const embedding = await embedText(`${triage.englishHeadline} ${triage.aiSummaryBullets.join(' ')}`, clients, cache);
           triaged.push({
             article,
             sec: target.sec,
@@ -1017,7 +1018,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
       for (const sec of prioritized) {
         const urls = filings.filter((f) => f.securityId === sec.id).map((f) => f.sourceUrl);
         const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(sec.name)}`];
-        const report = await analyzeValueTrap(sec, fallbackUrls, clients, false);
+        const report = await analyzeValueTrap(sec, fallbackUrls, clients, cache);
         await repo.upsertValueTrapReport(report);
         reportsRefreshed += 1;
       }
@@ -1045,7 +1046,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
     const t0 = Date.now();
     try {
       const etfs = await repo.getAnchorEtfs();
-      const briefing = await generateDailyRotationBriefing(etfs, clients);
+      const briefing = await generateDailyRotationBriefing(etfs, clients, cache);
       await repo.upsertDailyBriefing({ ...briefing, id: 'brief-global-rotation' });
       briefingsUpdated = 1;
       stepSummary.push({

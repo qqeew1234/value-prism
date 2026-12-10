@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { buildAiProvenance } from '@/shared/compliance';
 import type { AiProvenance } from '@/shared/types';
-import { validateModel, type GeminiClients } from './client';
+import { SIMPLE_MODEL } from '@/shared/model-policy';
+import type { CacheStore } from '@/worker/lib/cache';
+import { validateModel, withModelCascade, type GeminiClients } from './client';
 
 /**
  * Flattened Zod schema for Gemini Structured Outputs (no deep nesting, no server-ignored minLength/maxLength).
@@ -71,30 +73,42 @@ export function buildTriageBatchJsonl(items: TriageInputItem[]): string {
 }
 
 /**
- * Tier 1: High-volume multilingual triage & catalyst extraction via gemini-3.5-flash-lite.
+ * Tier 1: High-volume multilingual triage & catalyst extraction.
+ * Simple task: pinned to gemini-3.5-flash-lite (the chain-wide final fallback);
+ * daily-quota exhaustion or rate failures degrade to the deterministic triage.
  */
 export async function triageNewsItem(
   item: TriageInputItem,
   clients: GeminiClients | null,
+  cache?: CacheStore | null,
 ): Promise<{ triage: TriageOutput; provenance: AiProvenance }> {
-  const model = validateModel('gemini-3.5-flash-lite');
+  const model = validateModel(SIMPLE_MODEL);
 
   if (clients) {
-    const interaction = await clients.v1.interactions.create({
-      model,
-      input: `Translate if non-English (${item.language}) and extract value-equity fundamental catalyst analysis. Write strictly original analytical bullets (EU DSM Art. 15).\nHeadline: ${item.headline}\nSnippet: ${item.shortSnippet}`,
-      generation_config: { thinking_level: 'minimal' },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: TRIAGE_JSON_SCHEMA as Record<string, unknown>,
-      },
-    });
-    const parsed = TriageOutputSchema.parse(JSON.parse(interaction.output_text ?? '{}'));
-    return {
-      triage: parsed,
-      provenance: buildAiProvenance(model, [item.canonicalUrl]),
-    };
+    try {
+      const { result: interaction, modelUsed } = await withModelCascade(
+        [model],
+        async (m) =>
+          clients.v1.interactions.create({
+            model: m,
+            input: `Translate if non-English (${item.language}) and extract value-equity fundamental catalyst analysis. Write strictly original analytical bullets (EU DSM Art. 15).\nHeadline: ${item.headline}\nSnippet: ${item.shortSnippet}`,
+            generation_config: { thinking_level: 'minimal' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: TRIAGE_JSON_SCHEMA as Record<string, unknown>,
+            },
+          }),
+        { cache },
+      );
+      const parsed = TriageOutputSchema.parse(JSON.parse(interaction.output_text ?? '{}'));
+      return {
+        triage: parsed,
+        provenance: buildAiProvenance(modelUsed, [item.canonicalUrl]),
+      };
+    } catch {
+      // Quota/rate exhaustion or unparsable output: deterministic fallback below.
+    }
   }
 
   const lower = `${item.headline} ${item.shortSnippet}`.toLowerCase();

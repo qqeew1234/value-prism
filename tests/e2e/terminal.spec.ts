@@ -35,11 +35,13 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.getByRole('button', { name: 'USD (ECB FX)' }).click();
     await expect(page.getByText(/23 MSCI World markets/)).toBeVisible();
 
-    // 3. Equity Workbench (/stocks/BBG001S5V8V9) + TradingView v5 Canvas + Gemini Disabled Banner
+    // 3. Equity Workbench (/stocks/BBG001S5V8V9) + TradingView v5 Canvas (no Copilot/forensic UI)
     await page.goto('/stocks/BBG001S5V8V9');
     await expect(page.getByRole('heading', { name: 'Shell plc' })).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible();
-    await expect(page.getByText(/Gemini Live API Disabled/i)).toBeVisible();
+    await expect(page.getByText(/Run Quarterly Forensic Audit/i)).toHaveCount(0);
+    await expect(page.getByText('Value Prism 리서치 코파일럿')).toHaveCount(0);
+    await expect(page.getByText('Value Prism Research Copilot')).toHaveCount(0);
 
     // 4. Anchor ETFs (/etfs) -> click IWVL -> dedicated /etfs/IWVL detail page -> Open in Screener
     await page.goto('/etfs');
@@ -140,12 +142,25 @@ test.describe('Value Prism Global Terminal E2E', () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test('renders primary views at a mobile viewport without page-level horizontal overflow', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/screener');
-    await expect(page.getByText('Multi-Exchange Developed Value Screener')).toBeVisible();
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(0);
+  test('renders primary views at a 375px mobile viewport without page-level horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const routes: Array<{ path: string; heading: string }> = [
+      { path: '/', heading: 'Global Developed Value Universe Map' },
+      { path: '/screener', heading: 'Multi-Exchange Developed Value Screener' },
+      { path: '/stocks/BBG001S5V8V9', heading: 'Shell plc' },
+      { path: '/etfs', heading: 'Anchor Global Value ETFs' },
+      { path: '/etfs/IWVL', heading: 'GICS Sector Allocation (Indexed Constituents)' },
+      { path: '/wire', heading: 'Daily Ingestion & Gemini Batch Pipeline' },
+      { path: '/sync', heading: 'API Sync & Health Status' },
+    ];
+    for (const route of routes) {
+      await page.goto(route.path);
+      await expect(page.getByText(route.heading).first()).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `${route.path} overflows 375px viewport by ${overflow}px`).toBeLessThanOrEqual(0);
+    }
   });
 
   test('shows a retryable error state instead of an infinite skeleton when the pulse API fails', async ({ page }) => {
@@ -153,6 +168,25 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.goto('/');
     await expect(page.getByText('Failed to load data. Please check your connection and try again.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+
+  test('updates canonical URL, title, and meta description per route (SEO shell consistency)', async ({ page }) => {
+    await page.goto('/etfs/IWVL');
+    await expect(page.getByText('GICS Sector Allocation (Indexed Constituents)')).toBeVisible();
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      'https://valueprism.yunyun.page/etfs/IWVL',
+    );
+    await expect(page).toHaveTitle(/Value Prism — Anchor ETFs/);
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /IWVL anchor ETF holdings/);
+
+    await page.goto('/this-route-does-not-exist');
+    await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();
+    await expect(page).toHaveTitle('Value Prism — Page Not Found');
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+      'href',
+      'https://valueprism.yunyun.page/this-route-does-not-exist',
+    );
   });
 
   test('renders the sync status page with per-source operational status and last sync times', async ({ page }) => {

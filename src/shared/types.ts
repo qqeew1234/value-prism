@@ -369,13 +369,6 @@ export interface SyncHealthReport {
     minuteCap: number;
     restrictedExchanges: string[];
   } | null;
-  groundingQuota: {
-    allowed: boolean;
-    monthlyUsed: number;
-    monthlyCap: number;
-    dailyUsed: number;
-    dailyCap: number;
-  } | null;
   latestRun: SyncRunRecord | null;
   recentRuns: SyncRunRecord[];
 }

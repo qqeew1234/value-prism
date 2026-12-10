@@ -2,20 +2,31 @@ import { describe, expect, it, vi } from 'vitest';
 import { InMemoryCacheStore } from '@/worker/lib/cache';
 import { evaluateNewsMateriality } from '@/worker/services/gemini/gate';
 import { buildTriageBatchJsonl, triageNewsItem } from '@/worker/services/gemini/triage';
+import { analyzeValueTrap } from '@/worker/services/gemini/valueTrapAnalyst';
 import { clusterNewsEvents, cosineSimilarity } from '@/worker/services/gemini/embeddings';
 import {
-  buildCopilotRequestPayload,
-  checkAndIncrementGroundingQuota,
-  ensureMinimumCacheablePrefix,
-  executeCopilotToolCall,
-  streamCopilotResponse,
-} from '@/worker/services/gemini/copilot';
-import { createGeminiClients, getGeminiMode, isGeminiEnabled } from '@/worker/services/gemini/client';
+  classifyGeminiError,
+  createGeminiClients,
+  GeminiQuotaExhaustedError,
+  getGeminiMode,
+  isGeminiEnabled,
+  modelUsageKey,
+  pacificDateKey,
+  withModelCascade,
+  type GeminiClients,
+} from '@/worker/services/gemini/client';
+import { ADVANCED_MODEL_CHAIN, MODEL_RATE_LIMITS } from '@/shared/model-policy';
 import { GeminiBatchOrchestrator } from '@/worker/services/gemini/batchWorker';
-import { SEED_SECURITIES, SEED_VALUE_TRAP_REPORTS } from '@/worker/db/seedData';
-import type { GeminiClients } from '@/worker/services/gemini/client';
+import { SEED_SECURITIES } from '@/worker/db/seedData';
 
-describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
+function quotaError(): Error {
+  return Object.assign(new Error('quota_exceeded: daily limit reached'), { status: 429 });
+}
+function rateError(): Error {
+  return Object.assign(new Error('too_many_requests: slow down'), { status: 429 });
+}
+
+describe('Google Gemini pipeline with free-tier cascade routing', () => {
   it('routes news through gemini-decision-1 v1beta Decisions API with 0 output tokens', async () => {
     const mockClients = {
       isLive: true,
@@ -36,6 +47,21 @@ describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
     expect(res.modelId).toBe('gemini-decision-1');
     expect(res.isFundamentalCatalyst).toBe(true);
     expect(res.outputTokensUsed).toBe(0);
+  });
+
+  it('degrades the gate to the keyword fallback when the Decisions quota is spent', async () => {
+    const mockClients = {
+      isLive: true,
+      v1: {} as GeminiClients['v1'],
+      v1beta: {
+        decisions: { create: vi.fn().mockRejectedValue(quotaError()) },
+      } as unknown as GeminiClients['v1beta'],
+    } as GeminiClients;
+
+    const hit = await evaluateNewsMateriality('Shell launches $3.5B buyback', mockClients, new InMemoryCacheStore());
+    expect(hit.isFundamentalCatalyst).toBe(true);
+    const miss = await evaluateNewsMateriality('Stock ticks up quietly', mockClients, new InMemoryCacheStore());
+    expect(miss.isFundamentalCatalyst).toBe(false);
   });
 
   it('builds Batch JSONL for gemini-3.5-flash-lite and validates flattened Zod triage output', async () => {
@@ -66,6 +92,28 @@ describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
     expect(res.provenance.modelId).toBe('gemini-3.5-flash-lite');
   });
 
+  it('falls back deterministically when Flash Lite quota is spent (simple task has no cascade)', async () => {
+    const mockClients = {
+      isLive: true,
+      v1beta: {} as GeminiClients['v1beta'],
+      v1: { interactions: { create: vi.fn().mockRejectedValue(quotaError()) } },
+    } as unknown as GeminiClients;
+
+    const res = await triageNewsItem(
+      {
+        id: 'n2',
+        headline: 'Shell buyback program',
+        shortSnippet: 'Shell repurchase update',
+        language: 'en',
+        canonicalUrl: 'https://example.com/shell',
+      },
+      mockClients,
+      new InMemoryCacheStore(),
+    );
+    expect(res.triage.catalystType).toBe('buyback');
+    expect(res.provenance.modelId).toBe('gemini-3.5-flash-lite');
+  });
+
   it('clusters duplicate articles within 48h when cosine similarity >= 0.86', () => {
     expect(cosineSimilarity([1, 0], [1, 0])).toBeCloseTo(1, 5);
     const baseMs = Date.parse('2026-12-05T00:00:00Z');
@@ -78,67 +126,121 @@ describe('Google Gemini 5-Tier Intelligence Pipeline', () => {
     expect(clusters[0].memberIds).toEqual(['a1', 'a2']);
   });
 
-  it('orders static prefix strictly before volatile turn block for 95% implicit caching', () => {
-    const sec = SEED_SECURITIES[0];
-    const payload = buildCopilotRequestPayload({
-      query: 'Summarize HBM4 margin impact',
-      mode: 'standard',
-      groundingEnabled: false,
-      context: { security: sec },
-      asOfUtc: '2026-12-06T12:00:00Z',
-    });
-
-    const staticIdx = payload.combinedInput.indexOf('=== STATIC_SECURITY_CONTEXT_BUNDLE ===');
-    const volatileIdx = payload.combinedInput.indexOf('=== VOLATILE_TURN_BLOCK ===');
-    expect(staticIdx).toBe(0);
-    expect(volatileIdx).toBeGreaterThan(staticIdx);
-    expect(payload.model).toBe('gemini-4-hydrogen');
-    expect(payload.generation_config.thinking_level).toBe('low');
+  it('classifies free-tier 429 errors into quota vs rate vs burst vs not-found', () => {
+    expect(classifyGeminiError(new Error('quota_exceeded'))).toBe('quota_exceeded');
+    expect(
+      classifyGeminiError(new Error('429 RESOURCE_EXHAUSTED quota exceeded for metric generativelanguage.googleapis.com/generate_content_free_tier_requests per day')),
+    ).toBe('quota_exceeded');
+    expect(classifyGeminiError(new Error('rate_limit_exceeded: RPM'))).toBe('rate_limit_exceeded');
+    expect(classifyGeminiError(new Error('too_many_requests'))).toBe('too_many_requests');
+    expect(classifyGeminiError(Object.assign(new Error('HTTP 429'), { status: 429 }))).toBe('rate_limit_exceeded');
+    expect(classifyGeminiError(Object.assign(new Error('model not found'), { status: 404 }))).toBe('model_not_found');
+    expect(classifyGeminiError(new Error('upstream 500'))).toBe('other');
   });
 
-  it('enforces monthly 4,800 Google Search Grounding circuit breaker and streams compliant Copilot response', async () => {
+  it('cascades hydrogen quota_exceeded to 3.8 Flash, pins the daily counter, and skips spent models', async () => {
     const cache = new InMemoryCacheStore();
-    const ym = new Date().toISOString().slice(0, 7);
-    await cache.put(`gemini:grounding:${ym}`, '4800');
+    const calls: string[] = [];
+    const delays: number[] = [];
 
-    const blocked = await checkAndIncrementGroundingQuota(cache, true, 4800, 1400);
-    expect(blocked.allowed).toBe(false);
-    expect(blocked.monthlyUsed).toBe(4800);
-
-    const freshCache = new InMemoryCacheStore();
-    const events: Array<{ type: string; data: Record<string, unknown> }> = [];
-    for await (const ev of streamCopilotResponse({
-      query: 'Is Shell a value trap?',
-      mode: 'standard',
-      enableGrounding: true,
-      geminiEnabled: true,
-      context: {
-        security: SEED_SECURITIES.find((s) => s.id === 'sec-shel'),
-        valueTrapReport: SEED_VALUE_TRAP_REPORTS.find((r) => r.securityId === 'sec-shel'),
+    const first = await withModelCascade(
+      ADVANCED_MODEL_CHAIN,
+      async (model) => {
+        calls.push(model);
+        if (model === 'gemini-4-hydrogen') throw quotaError();
+        return `ok:${model}`;
       },
-      clients: null,
-      cache: freshCache,
-    })) {
-      events.push(ev);
-    }
+      { cache, sleep: async (ms) => { delays.push(ms); } },
+    );
+    expect(first.result).toBe('ok:gemini-3.8-flash');
+    expect(first.modelUsed).toBe('gemini-3.8-flash');
+    expect(calls).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
+    expect(delays).toEqual([]); // quota errors cascade immediately, no backoff
+    expect(await cache.get(modelUsageKey('gemini-4-hydrogen'))).toBe(String(MODEL_RATE_LIMITS['gemini-4-hydrogen'].rpd));
+    expect(await cache.get(modelUsageKey('gemini-3.8-flash'))).toBe('1');
 
-    expect(events[0].type).toBe('meta');
-    expect(events[0].data.groundingActive).toBe(true);
-    expect(events.some((e) => e.type === 'delta')).toBe(true);
-    expect(events[events.length - 1].type).toBe('done');
+    calls.length = 0;
+    const second = await withModelCascade(
+      ADVANCED_MODEL_CHAIN,
+      async (model) => {
+        calls.push(model);
+        return `ok:${model}`;
+      },
+      { cache, sleep: async () => {} },
+    );
+    expect(second.modelUsed).toBe('gemini-3.8-flash');
+    expect(calls).toEqual(['gemini-3.8-flash']); // hydrogen skipped via KV counter
   });
 
-  it('enforces GEMINI_ENABLED=false kill-switch, >=4096-token cache prefix, tool executor & Batch dry-run', async () => {
+  it('backs off exponentially on rate/burst 429s before succeeding on the same model', async () => {
+    const delays: number[] = [];
+    let attempts = 0;
+    const { result, modelUsed } = await withModelCascade(
+      ['gemini-4-hydrogen'],
+      async () => {
+        attempts += 1;
+        if (attempts < 3) throw rateError();
+        return 'ok';
+      },
+      { cache: new InMemoryCacheStore(), sleep: async (ms) => { delays.push(ms); }, baseBackoffMs: 1000 },
+    );
+    expect(result).toBe('ok');
+    expect(modelUsed).toBe('gemini-4-hydrogen');
+    expect(attempts).toBe(3);
+    expect(delays).toHaveLength(2);
+    expect(delays[0]).toBeGreaterThanOrEqual(1000);
+    expect(delays[1]).toBeGreaterThanOrEqual(2000);
+  });
+
+  it('throws GeminiQuotaExhaustedError when every chain model is spent', async () => {
+    await expect(
+      withModelCascade(
+        ['gemini-3.5-flash-lite'],
+        async () => { throw quotaError(); },
+        { cache: new InMemoryCacheStore(), sleep: async () => {} },
+      ),
+    ).rejects.toBeInstanceOf(GeminiQuotaExhaustedError);
+  });
+
+  it('keys daily counters by Pacific date', () => {
+    expect(pacificDateKey(new Date('2026-12-06T12:00:00Z'))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(modelUsageKey('gemini-4-hydrogen', new Date('2026-12-06T12:00:00Z'))).toBe(
+      `gemini:model:gemini-4-hydrogen:${pacificDateKey(new Date('2026-12-06T12:00:00Z'))}`,
+    );
+  });
+
+  it('runs Value-Trap analysis on 3.8 Flash after hydrogen quota, recording real provenance', async () => {
+    const sec = SEED_SECURITIES.find((s) => s.id === 'sec-shel') ?? SEED_SECURITIES[0];
+    const validOutput = JSON.stringify({
+      thesisStatus: 'intact',
+      bullCaseSummary: 'Mock bull case grounded in cash flow.',
+      bearCaseAndTrapRisks: ['Mock risk'],
+      capitalAllocationScore: 'strong',
+      keyCatalystsNext12m: ['Buyback execution'],
+      missingContextFlags: [],
+      citations: [],
+    });
+    const create = vi.fn(async ({ model }: { model: string }) => {
+      if (model === 'gemini-4-hydrogen') throw quotaError();
+      return { output_text: validOutput };
+    });
+    const mockClients = {
+      isLive: true,
+      v1beta: {} as GeminiClients['v1beta'],
+      v1: { interactions: { create } },
+    } as unknown as GeminiClients;
+
+    const cache = new InMemoryCacheStore();
+    const report = await analyzeValueTrap(sec, ['https://www.sec.gov/edgar/'], mockClients, cache);
+    expect(report.thesisStatus).toBe('intact');
+    expect(report.aiProvenance.modelId).toBe('gemini-3.8-flash');
+    expect(create.mock.calls.map((c) => c[0].model)).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  });
+
+  it('enforces GEMINI_ENABLED=false kill-switch and keeps Batch dry-run disabled', async () => {
     expect(isGeminiEnabled({ GEMINI_ENABLED: 'false' })).toBe(false);
     expect(getGeminiMode({ GEMINI_ENABLED: 'false', GEMINI_API_KEY: 'dummy-key' })).toBe('disabled');
     expect(createGeminiClients('dummy-key', false)).toBeNull();
-
-    const padded = ensureMinimumCacheablePrefix('SHORT_PREFIX');
-    expect(padded.length).toBeGreaterThanOrEqual(16400);
-
-    const sec = SEED_SECURITIES[0];
-    const toolRes = executeCopilotToolCall('getSecurityFundamentals', {}, { security: sec });
-    expect(toolRes.shareClassFigi).toBe(sec.shareClassFigi);
 
     const batch = new GeminiBatchOrchestrator(false, 'dummy-key');
     const sub = await batch.submitTriageBatch([

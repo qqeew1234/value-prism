@@ -42,6 +42,20 @@ jobs:
       - name: Production build
         run: npm run build
 
+      - name: Assert no source maps or secrets leaked into the client bundle
+        shell: bash
+        run: |
+          if find dist/client -name '*.map' -print -quit | grep -q .; then
+            echo "::error::Source maps found in dist/client; production builds must not ship them."
+            find dist/client -name '*.map'
+            exit 1
+          fi
+          if [ -e dist/client/.dev.vars ] || [ -e dist/client/.env ]; then
+            echo "::error::Secret/env file found in dist/client."
+            exit 1
+          fi
+          echo "Client bundle clean: no source maps, no .dev.vars/.env."
+
       - name: Validate Cloudflare deploy secrets
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

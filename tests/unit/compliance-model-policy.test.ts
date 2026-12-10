@@ -8,16 +8,17 @@ import {
 import { assertAllowedGeminiModel } from '@/shared/model-policy';
 
 describe('Compliance & Gemini Model Policy Guards', () => {
-  it('allows only Dec 2026 official models and rejects deprecated or 3.8-flash models', () => {
+  it('allows only the free-tier model set and rejects deprecated / carbon models', () => {
     expect(assertAllowedGeminiModel('gemini-decision-1')).toBe('gemini-decision-1');
     expect(assertAllowedGeminiModel('gemini-3.5-flash-lite')).toBe('gemini-3.5-flash-lite');
     expect(assertAllowedGeminiModel('gemini-4-hydrogen')).toBe('gemini-4-hydrogen');
-    expect(assertAllowedGeminiModel('gemini-4-carbon')).toBe('gemini-4-carbon');
+    expect(assertAllowedGeminiModel('gemini-3.8-flash')).toBe('gemini-3.8-flash');
+    expect(assertAllowedGeminiModel('gemini-3.6-flash')).toBe('gemini-3.6-flash');
     expect(assertAllowedGeminiModel('gemini-embedding-2')).toBe('gemini-embedding-2');
 
     expect(() => assertAllowedGeminiModel('gemini-2.5-flash')).toThrow();
     expect(() => assertAllowedGeminiModel('gemini-2.0-pro')).toThrow();
-    expect(() => assertAllowedGeminiModel('gemini-3.8-flash')).toThrow();
+    expect(() => assertAllowedGeminiModel('gemini-4-carbon')).toThrow();
   });
 
   it('sanitizes personalized buy/sell directives under SEC Publisher Exclusion', () => {

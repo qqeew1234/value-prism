@@ -95,6 +95,13 @@ export interface ScreenerRow extends Security {
   normalizedGbpPrice?: number;
 }
 
+/**
+ * Seed-mode (no D1) watchlist fallback. A repository instance is created per request, so the store
+ * must live at module level — previously the no-DB path silently discarded adds (`return []`) and
+ * watchlists appeared empty in local/dev runs without D1. Production always uses D1 watchlist_items.
+ */
+const IN_MEMORY_WATCHLISTS = new Map<string, string[]>();
+
 export class ValuePrismRepository {
   constructor(private readonly db?: D1Database) {}
 
@@ -646,7 +653,7 @@ export class ValuePrismRepository {
   async getGlobalBriefing(): Promise<DailyBriefing> {
     if (!this.db) return SEED_DAILY_BRIEFINGS[0];
     await this.init();
-    const row = await this.db.prepare("SELECT * FROM daily_briefings WHERE scope = 'GLOBAL_ROTATION' LIMIT 1").first<Record<string, unknown>>();
+    const row = await this.db.prepare("SELECT * FROM daily_briefings WHERE scope = 'GLOBAL_ROTATION' ORDER BY as_of_date DESC, rowid DESC LIMIT 1").first<Record<string, unknown>>();
     if (!row) return SEED_DAILY_BRIEFINGS[0];
     return {
       id: String(row.id),
@@ -1379,7 +1386,7 @@ export class ValuePrismRepository {
   }
 
   async getWatchlistFigis(userId: string): Promise<string[]> {
-    if (!this.db) return [];
+    if (!this.db) return [...(IN_MEMORY_WATCHLISTS.get(userId) ?? [])];
     await this.init();
     const { results } = await this.db
       .prepare('SELECT share_class_figi FROM watchlist_items WHERE user_id = ? ORDER BY created_at DESC')
@@ -1391,7 +1398,12 @@ export class ValuePrismRepository {
   async addWatchlistItem(userId: string, figi: string): Promise<boolean> {
     const sec = await this.getSecurityByIdentifier(figi);
     if (!sec) return false;
-    if (!this.db) return true;
+    if (!this.db) {
+      const figis = IN_MEMORY_WATCHLISTS.get(userId) ?? [];
+      if (!figis.includes(sec.shareClassFigi)) figis.unshift(sec.shareClassFigi);
+      IN_MEMORY_WATCHLISTS.set(userId, figis);
+      return true;
+    }
     await this.init();
     await this.db
       .prepare(
@@ -1404,42 +1416,19 @@ export class ValuePrismRepository {
   }
 
   async removeWatchlistItem(userId: string, figi: string): Promise<void> {
-    if (!this.db) return;
+    if (!this.db) {
+      const figis = IN_MEMORY_WATCHLISTS.get(userId) ?? [];
+      IN_MEMORY_WATCHLISTS.set(
+        userId,
+        figis.filter((f) => f !== figi),
+      );
+      return;
+    }
     await this.init();
     await this.db
       .prepare('DELETE FROM watchlist_items WHERE user_id = ? AND share_class_figi = ?')
       .bind(userId, figi)
       .run();
-  }
-
-  async saveForensicAudit(audit: ValueTrapReport): Promise<void> {
-    if (!this.db) return;
-    await this.init();
-    await this.db
-      .prepare(
-        `INSERT OR REPLACE INTO forensic_audits (id, security_id, model_id, thesis_status, report_json, ai_provenance_json, generated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        audit.id,
-        audit.securityId,
-        audit.aiProvenance.modelId,
-        audit.thesisStatus,
-        JSON.stringify(audit),
-        JSON.stringify(audit.aiProvenance),
-        audit.generatedAt,
-      )
-      .run();
-  }
-
-  async getLatestForensicAudit(securityId: string): Promise<ValueTrapReport | null> {
-    if (!this.db) return null;
-    await this.init();
-    const row = await this.db
-      .prepare('SELECT report_json FROM forensic_audits WHERE security_id = ? ORDER BY generated_at DESC LIMIT 1')
-      .bind(securityId)
-      .first<{ report_json: string }>();
-    return row ? (JSON.parse(row.report_json) as ValueTrapReport) : null;
   }
 
   async upsertFxRates(rates: FxRate[]): Promise<number> {

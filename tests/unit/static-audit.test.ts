@@ -29,7 +29,7 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
   const srcFiles = collectFiles(srcRoot, ['.ts', '.tsx']);
 
   it('contains zero deprecated/disallowed Gemini model IDs across src/', () => {
-    const forbidden = [/gemini-2\.5-/i, /gemini-2\.0-/i, /gemini-1\.5-/i, /gemini-3\.8-flash/i];
+    const forbidden = [/gemini-2\.5-/i, /gemini-2\.0-/i, /gemini-1\.5-/i, /gemini-4-carbon/i];
     for (const file of srcFiles) {
       if (file.endsWith('model-policy.ts')) continue;
       const content = fs.readFileSync(file, 'utf8');
@@ -78,6 +78,20 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     }
   });
 
+  it('keeps daily_briefings single-live-row integrity across migrations and the runtime bootstrap DDL', () => {
+    // 0001 created daily_briefings with no PK/UNIQUE while bootstrap.ts declared `id PRIMARY KEY`:
+    // INSERT OR REPLACE then duplicated rows in migration-created (production) databases.
+    const migration5 = fs.readFileSync(
+      path.resolve(process.cwd(), 'migrations/0005_daily_briefings_unique_scope.sql'),
+      'utf8',
+    );
+    expect(migration5).toContain('GROUP BY scope');
+    expect(migration5).toMatch(/CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_briefings_scope ON daily_briefings\(scope\)/);
+
+    const bootstrap = fs.readFileSync(path.resolve(srcRoot, 'worker/db/bootstrap.ts'), 'utf8');
+    expect(bootstrap).toContain('scope TEXT NOT NULL UNIQUE');
+  });
+
   it('ensures EU DSM Art. 15 DDL has no full article body column in news_source_articles', () => {
     const ddl = fs.readFileSync(path.resolve(process.cwd(), 'migrations/0001_init.sql'), 'utf8');
     const match = ddl.match(/CREATE TABLE IF NOT EXISTS news_source_articles\s*\(([\s\S]*?)\);/i);
@@ -116,6 +130,14 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
 
     // Content-hashed bundles stay immutable at the edge and in the browser.
     expect(content).toMatch(/\/assets\/\*[\s\S]*?Cache-Control: public, max-age=31536000, immutable/);
+
+    // Production responses pin HTTPS via HSTS, and the SPA document revalidates on each deploy.
+    expect(content).toContain('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+    expect(buildSecurityHeaders({ production: true })['Strict-Transport-Security']).toBe(
+      'max-age=31536000; includeSubDomains',
+    );
+    expect(buildSecurityHeaders({ production: false })['Strict-Transport-Security']).toBeUndefined();
+    expect(content).toMatch(/\/index\.html[\s\S]*?Cache-Control: public, max-age=0, must-revalidate/);
   });
 
   it('loads the yunyun.page hub nav widget with CSP origins scoped to that hub', () => {
@@ -145,6 +167,22 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(fs.existsSync(path.resolve(process.cwd(), 'public/favicon.svg'))).toBe(true);
     const robots = fs.readFileSync(path.resolve(process.cwd(), 'public/robots.txt'), 'utf8');
     expect(robots).toContain('User-agent: *');
+    expect(robots).toContain('Sitemap: https://valueprism.yunyun.page/sitemap.xml');
+
+    // No-JS fallback content is present for crawlers/clients without JavaScript.
+    expect(html).toContain('<noscript>');
+    expect(html).toContain('href="/sitemap.xml"');
+
+    // Sitemap lists every static shell route plus the 7 stable anchor ETF detail pages.
+    const sitemap = fs.readFileSync(path.resolve(process.cwd(), 'public/sitemap.xml'), 'utf8');
+    for (const route of ['/', '/screener', '/compare', '/etfs', '/wire', '/sync']) {
+      expect(sitemap, `sitemap missing ${route}`).toContain(`<loc>https://valueprism.yunyun.page${route}</loc>`);
+    }
+    for (const ticker of ['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV']) {
+      expect(sitemap, `sitemap missing /etfs/${ticker}`).toContain(
+        `<loc>https://valueprism.yunyun.page/etfs/${ticker}</loc>`,
+      );
+    }
   });
 
   it('keeps the CSP inline-script hash in sync with the theme bootstrap in index.html', async () => {

@@ -78,7 +78,7 @@ const INIT_STATEMENTS: string[] = [
     report_json TEXT NOT NULL, ai_provenance_json TEXT NOT NULL, generated_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS daily_briefings (
-    id TEXT PRIMARY KEY, scope TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL,
+    id TEXT PRIMARY KEY, scope TEXT NOT NULL UNIQUE, title TEXT NOT NULL, summary TEXT NOT NULL,
     key_takeaways_json TEXT NOT NULL, session_highlights_json TEXT NOT NULL,
     ai_provenance_json TEXT NOT NULL, as_of_date TEXT NOT NULL
   )`,
@@ -106,11 +106,6 @@ const INIT_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS watchlist_items (
     user_id TEXT NOT NULL, security_id TEXT NOT NULL, share_class_figi TEXT NOT NULL,
     created_at TEXT NOT NULL, PRIMARY KEY (user_id, security_id)
-  )`,
-  `CREATE TABLE IF NOT EXISTS forensic_audits (
-    id TEXT PRIMARY KEY, security_id TEXT NOT NULL, model_id TEXT NOT NULL,
-    thesis_status TEXT NOT NULL, report_json TEXT NOT NULL, ai_provenance_json TEXT NOT NULL,
-    generated_at TEXT NOT NULL
   )`,
 ];
 

@@ -11,8 +11,6 @@ export interface AuthUser {
 interface AuthContextValue {
   authenticated: boolean;
   user: AuthUser | null;
-  dailyCopilotLimit: number;
-  dailyCopilotUsed: number;
   geminiEnabled: boolean;
   watchlistFigis: Set<string>;
   /** Last auth/watchlist request failure message, surfaced instead of failing silently. */
@@ -26,8 +24,6 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   authenticated: false,
   user: null,
-  dailyCopilotLimit: 0,
-  dailyCopilotUsed: 0,
   geminiEnabled: false,
   watchlistFigis: new Set(),
   authError: null,
@@ -40,16 +36,12 @@ const AuthContext = createContext<AuthContextValue>({
 interface MeResponse {
   authenticated?: boolean;
   user?: AuthUser | null;
-  dailyCopilotLimit?: number;
-  dailyCopilotUsed?: number;
   geminiEnabled?: boolean;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [authenticated, setAuthenticated] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [dailyCopilotLimit, setDailyCopilotLimit] = useState(0);
-  const [dailyCopilotUsed, setDailyCopilotUsed] = useState(0);
   const [geminiEnabled, setGeminiEnabled] = useState(false);
   const [watchlistFigis, setWatchlistFigis] = useState<Set<string>>(new Set());
   const [authError, setAuthError] = useState<string | null>(null);
@@ -60,8 +52,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const isAuthed = Boolean(me.authenticated);
       setAuthenticated(isAuthed);
       setUser(me.user ?? null);
-      setDailyCopilotLimit(me.dailyCopilotLimit ?? 0);
-      setDailyCopilotUsed(me.dailyCopilotUsed ?? 0);
       setGeminiEnabled(Boolean(me.geminiEnabled));
       setAuthError(null);
 
@@ -133,8 +123,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       authenticated,
       user,
-      dailyCopilotLimit,
-      dailyCopilotUsed,
       geminiEnabled,
       watchlistFigis,
       authError,
@@ -146,8 +134,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       authenticated,
       user,
-      dailyCopilotLimit,
-      dailyCopilotUsed,
       geminiEnabled,
       watchlistFigis,
       authError,

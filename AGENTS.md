@@ -28,11 +28,11 @@ Strictly scoped to constituents of 7 anchor global developed-market value ETFs (
    - NEVER call deprecated v4 `addCandlestickSeries()` or `series.setMarkers()`.
    - Store `UTCTimestamp` in **seconds** (never milliseconds).
    - Keep `layout: { attributionLogo: true }` (Apache 2.0 NOTICE compliance).
-3. **Google Gemini API Guardrails**:
-   - Use ONLY official Dec 2026 model IDs: `gemini-decision-1`, `gemini-3.5-flash-lite`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-embedding-2`.
-   - NEVER use legacy `gemini-2.5-*`, `gemini-2.0-*`, `gemini-1.5-*`, or `gemini-3.8-flash`.
-   - Structure Gemini 4 Copilot prompts for 95% Implicit Context Caching (static config/tools/systemInstruction/>=4,096-token context FIRST, volatile timestamp + user query LAST).
-   - Enforce monthly/daily Google Search grounding circuit breaker (4,800/mo, 1,400/day).
+3. **Google Gemini API Guardrails** (free-tier `GEMINI_API_KEY`, limits in `src/shared/model-policy.ts` `MODEL_RATE_LIMITS`):
+   - Use ONLY these model IDs: `gemini-decision-1` (news gate), `gemini-embedding-2` (clustering), `gemini-3.5-flash-lite` (simple tasks + final fallback for every task), `gemini-4-hydrogen` -> `gemini-3.8-flash` -> `gemini-3.6-flash` (advanced cascade for Value-Trap diagnosis and daily briefing).
+   - NEVER use legacy `gemini-2.5-*`, `gemini-2.0-*`, `gemini-1.5-*`, or `gemini-4-carbon` (0 RPD on the free tier).
+   - Route every live call through `withModelCascade` (`src/worker/services/gemini/client.ts`): KV daily counters keyed by Pacific date, `429` classification (`quota_exceeded` cascades immediately, `rate_limit_exceeded`/`too_many_requests` back off exponentially then cascade), and deterministic local fallback when the chain is spent.
+   - No interactive Copilot or forensic-audit endpoints: AI runs only inside the weekday batch pipeline, so daily usage stays `4 + N + 2P` calls.
 4. **Global Compliance Enforcement**:
    - **SEC Publisher's Exclusion**: Strictly impersonal, factual, analytical outputs. Prohibit personalized buy/sell directives.
    - **EU AI Act Art. 50**: Explicit AI disclosure badge and persisted `aiProvenance` metadata on all AI outputs.

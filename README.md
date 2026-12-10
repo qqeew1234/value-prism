@@ -14,7 +14,7 @@ npm run dev
 
 Open `http://localhost:5173`.
 
-> **Note:** Outbound Google Gemini API calls are **disabled by default** (`GEMINI_ENABLED=false` in `wrangler.jsonc`). Copy `.env.example` to `.dev.vars` and set `GEMINI_ENABLED=true` + `GEMINI_API_KEY=...` when ready to enable live Gemini inference.
+> **Note:** Live Gemini inference runs on the free-tier `GEMINI_API_KEY` (`GEMINI_ENABLED=true` in `wrangler.jsonc`). Advanced batch tasks cascade `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` as daily quotas are spent; set `GEMINI_ENABLED=false` to force the deterministic local fallback.
 
 ## Scripts
 

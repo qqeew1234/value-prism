@@ -68,7 +68,12 @@ export const ScreenerParamsSchema = z.object({
     .default('marketCapUsdBillions'),
   sortDir: z.enum(['asc', 'desc']).default('desc'),
   q: z.string().max(80).optional(),
-  watchlistOnly: z.coerce.boolean().optional(),
+  // NOTE: z.coerce.boolean() would parse the string "false" as true (Boolean("false") === true),
+  // silently filtering anonymous screener results to an empty watchlist. Parse explicitly instead.
+  watchlistOnly: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : ['true', '1', 'yes'].includes(v.trim().toLowerCase()))),
   limit: z.coerce.number().int().min(1).max(200).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -109,9 +114,4 @@ export const WireParamsSchema = z.object({
   q: z.string().max(80).optional(),
 });
 
-export const CopilotBodySchema = z.object({
-  figi: z.string().max(32).optional(),
-  query: z.string().min(2).max(800),
-  mode: z.enum(['standard', 'deep']).default('standard'),
-  enableGrounding: z.boolean().default(false),
-});
+

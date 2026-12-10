@@ -61,7 +61,7 @@ jobs:
               -X POST "${WORKER_URL}/api/jobs/sync" \
               -H "Content-Type: application/json" \
               -H "x-sync-token: ${SYNC_ADMIN_TOKEN}" \
-              --max-time 60 \
+              --max-time 300 \
               -d "$payload")
 
             echo "HTTP $http_code"

@@ -33,7 +33,6 @@ export interface SyncHealthConfig {
   hasOpenFigi: boolean;
   hasLiveEtfCsv: boolean;
   marketDataQuota: SyncHealthReport['marketDataQuota'];
-  groundingQuota: SyncHealthReport['groundingQuota'];
 }
 
 interface StageAttempt {
@@ -448,7 +447,6 @@ export function buildSyncHealthReport(input: {
     summary,
     sources,
     marketDataQuota: config.marketDataQuota,
-    groundingQuota: config.groundingQuota,
     latestRun,
     recentRuns: runsDesc,
   };

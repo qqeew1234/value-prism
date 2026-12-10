@@ -14,11 +14,9 @@ export interface Env {
   SEC_EDGAR_USER_AGENT?: string;
   EDINET_API_KEY?: string;
   ENABLE_LIVE_ETF_CSV?: string;
-  GROUNDING_MONTHLY_CAP?: string;
-  GROUNDING_DAILY_CAP?: string;
   SYNC_ADMIN_TOKEN?: string;
   SESSION_SECRET?: string;
-  /** Comma-separated allowlist of emails permitted to hold the `pro` Copilot tier. */
+  /** Comma-separated allowlist of emails permitted to hold the `pro` tier. */
   PRO_TIER_EMAILS?: string;
   ENVIRONMENT?: string;
 }

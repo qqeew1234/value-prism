@@ -1,5 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
-import { assertAllowedGeminiModel, type AllowedGeminiModel } from '@/shared/model-policy';
+import {
+  assertAllowedGeminiModel,
+  MODEL_RATE_LIMITS,
+  type AllowedGeminiModel,
+} from '@/shared/model-policy';
+import type { CacheStore } from '@/worker/lib/cache';
 
 export interface GeminiClients {
   v1: GoogleGenAI;
@@ -40,4 +45,222 @@ export function createGeminiClients(apiKey?: string, enabled = false): GeminiCli
 export function validateModel<T extends AllowedGeminiModel>(modelId: T): T {
   assertAllowedGeminiModel(modelId);
   return modelId;
+}
+
+// ---------------------------------------------------------------------------
+// Free-tier quota routing: daily (RPD) counters in KV, error classification,
+// exponential-backoff retries, and model-chain cascade (advanced tasks).
+// ---------------------------------------------------------------------------
+
+/** Google API daily quotas reset at midnight Pacific Time. */
+export function pacificDateKey(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+export function modelUsageKey(modelId: AllowedGeminiModel, date: Date = new Date()): string {
+  return `gemini:model:${modelId}:${pacificDateKey(date)}`;
+}
+
+const USAGE_TTL_SECONDS = 86400 * 2;
+
+export async function readModelUsage(
+  cache: CacheStore | null | undefined,
+  modelId: AllowedGeminiModel,
+): Promise<number> {
+  if (!cache) return 0;
+  try {
+    return Number.parseInt((await cache.get(modelUsageKey(modelId))) ?? '0', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function recordModelUsage(
+  cache: CacheStore | null | undefined,
+  modelId: AllowedGeminiModel,
+): Promise<number> {
+  if (!cache) return 0;
+  try {
+    return await cache.increment(modelUsageKey(modelId), USAGE_TTL_SECONDS);
+  } catch {
+    return 0;
+  }
+}
+
+/** Pins a model at its daily cap so later calls cascade without trying it again. */
+export async function markModelExhausted(
+  cache: CacheStore | null | undefined,
+  modelId: AllowedGeminiModel,
+): Promise<void> {
+  if (!cache) return;
+  try {
+    await cache.put(modelUsageKey(modelId), String(MODEL_RATE_LIMITS[modelId].rpd), USAGE_TTL_SECONDS);
+  } catch {
+    // Best-effort: the next call re-discovers the quota error and cascades anyway.
+  }
+}
+
+export async function isModelExhaustedToday(
+  cache: CacheStore | null | undefined,
+  modelId: AllowedGeminiModel,
+): Promise<boolean> {
+  return (await readModelUsage(cache, modelId)) >= MODEL_RATE_LIMITS[modelId].rpd;
+}
+
+export interface ModelUsageSummaryRow {
+  modelId: AllowedGeminiModel;
+  usedToday: number;
+  dailyLimit: number;
+  exhausted: boolean;
+}
+
+export async function readModelUsageSummary(
+  cache: CacheStore | null | undefined,
+  models: AllowedGeminiModel[],
+): Promise<ModelUsageSummaryRow[]> {
+  return Promise.all(
+    models.map(async (modelId) => {
+      const usedToday = await readModelUsage(cache, modelId);
+      const dailyLimit = MODEL_RATE_LIMITS[modelId].rpd;
+      return { modelId, usedToday, dailyLimit, exhausted: usedToday >= dailyLimit };
+    }),
+  );
+}
+
+export type GeminiErrorKind = 'quota_exceeded' | 'rate_limit_exceeded' | 'too_many_requests' | 'model_not_found' | 'other';
+
+function errorStatus(err: unknown): number | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const rec = err as Record<string, unknown>;
+  const status = rec['status'] ?? rec['statusCode'] ?? rec['code'];
+  return typeof status === 'number' ? status : undefined;
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) {
+    const rec = err as unknown as Record<string, unknown>;
+    const parts = [err.name, err.message, String(rec['code'] ?? ''), String(rec['status'] ?? '')];
+    try {
+      parts.push(JSON.stringify(err));
+    } catch {
+      // Non-serializable error payloads: name/message are enough to classify.
+    }
+    return parts.join(' ').toLowerCase();
+  }
+  return String(err ?? '').toLowerCase();
+}
+
+/**
+ * Classifies a Gemini failure against the free-tier error vocabulary:
+ * - `quota_exceeded`: daily (RPD) quota spent -> cascade to the next model, no retry.
+ * - `rate_limit_exceeded` / `too_many_requests`: per-minute (RPM/TPM) or burst 429 ->
+ *   exponential backoff, then cascade.
+ * - `model_not_found`: model ID unavailable on this key -> pin exhausted, cascade.
+ */
+export function classifyGeminiError(err: unknown): GeminiErrorKind {
+  const text = errorText(err);
+  const status = errorStatus(err);
+
+  if (status === 404 || /model[^a-z0-9]+not[^a-z0-9]+found|not_found|is not supported|no longer available/.test(text)) {
+    return 'model_not_found';
+  }
+  if (text.includes('quota_exceeded')) return 'quota_exceeded';
+  if (text.includes('rate_limit_exceeded')) return 'rate_limit_exceeded';
+  if (text.includes('too_many_requests')) return 'too_many_requests';
+
+  const resourceExhausted = text.includes('resource_exhausted');
+  const mentionsDaily =
+    /per[\s_-]?day|daily|per[\s_-]?date|rpd|day[\s_-]?quota|quota[\s_-]?day/.test(text);
+  if (resourceExhausted && mentionsDaily) return 'quota_exceeded';
+
+  const mentionsMinute =
+    /per[\s_-]?minute|rpm|per[\s_-]?min\b|tpm|token/.test(text);
+  if (resourceExhausted && mentionsMinute) return 'rate_limit_exceeded';
+  if (status === 429 || text.includes('429')) {
+    // Unclassified 429s are burst/per-minute limits until proven daily.
+    return mentionsDaily ? 'quota_exceeded' : 'rate_limit_exceeded';
+  }
+  if (resourceExhausted) return 'rate_limit_exceeded';
+  return 'other';
+}
+
+export interface ModelCascadeOptions {
+  cache?: CacheStore | null;
+  /** Retries per model for rate/burst 429s before cascading. Default 2 (3 attempts). */
+  rateRetries?: number;
+  /** Base backoff in ms; delay is base * 2^attempt + jitter. Default 1000. */
+  baseBackoffMs?: number;
+  /** Injectable sleeper for tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface ModelCascadeResult<T> {
+  result: T;
+  modelUsed: AllowedGeminiModel;
+}
+
+export class GeminiQuotaExhaustedError extends Error {
+  readonly modelId: AllowedGeminiModel;
+  constructor(modelId: AllowedGeminiModel) {
+    super(`Gemini daily quota exhausted for every model in the chain (last: ${modelId})`);
+    this.name = 'GeminiQuotaExhaustedError';
+    this.modelId = modelId;
+  }
+}
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Runs `call` against each model in `chain` in order:
+ * - models already at their daily cap (KV counter) are skipped,
+ * - `quota_exceeded` / `model_not_found` pin the model exhausted and cascade immediately,
+ * - `rate_limit_exceeded` / `too_many_requests` back off exponentially and retry the
+ *   same model, then cascade,
+ * - any other error propagates to the caller (deterministic fallback).
+ * Successful calls increment the model's daily counter.
+ */
+export async function withModelCascade<T>(
+  chain: AllowedGeminiModel[],
+  call: (model: AllowedGeminiModel) => Promise<T>,
+  options: ModelCascadeOptions = {},
+): Promise<ModelCascadeResult<T>> {
+  const cache = options.cache ?? null;
+  const rateRetries = options.rateRetries ?? 2;
+  const baseBackoffMs = options.baseBackoffMs ?? 1000;
+  const sleep = options.sleep ?? defaultSleep;
+
+  let lastModel = chain[chain.length - 1];
+  for (const model of chain) {
+    lastModel = model;
+    if (cache && (await isModelExhaustedToday(cache, model))) continue;
+
+    for (let attempt = 0; attempt <= rateRetries; attempt += 1) {
+      try {
+        const result = await call(model);
+        await recordModelUsage(cache, model);
+        return { result, modelUsed: model };
+      } catch (err) {
+        const kind = classifyGeminiError(err);
+        if (kind === 'quota_exceeded' || kind === 'model_not_found') {
+          await markModelExhausted(cache, model);
+          break;
+        }
+        if (kind === 'rate_limit_exceeded' || kind === 'too_many_requests') {
+          if (attempt < rateRetries) {
+            const backoff = baseBackoffMs * 2 ** attempt + Math.floor(Math.random() * 250);
+            await sleep(backoff);
+            continue;
+          }
+          break;
+        }
+        throw err;
+      }
+    }
+  }
+  throw new GeminiQuotaExhaustedError(lastModel);
 }

@@ -131,69 +131,27 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(wireBody.filings.every((f) => f.regime === 'JP_EDINET')).toBe(true);
   });
 
-  it('POST /api/copilot enforces auth tier, streams SSE with geminiDisabled=true when GEMINI_ENABLED=false, and supports Watchlist & Forensic Audit', async () => {
-    // 1. Unauthenticated visitor blocked with 403
-    const guestRes = await app.request('/api/copilot', {
+  it('interactive Copilot and forensic-audit endpoints are removed (404), watchlist still works', async () => {
+    const copilotRes = await app.request('/api/copilot', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        figi: 'BBG001S5V8V9',
-        query: 'Evaluate Shell shareholder yield vs capital discipline',
-        mode: 'standard',
-        enableGrounding: false,
-      }),
+      body: JSON.stringify({ figi: 'BBG001S5V8V9', query: 'Evaluate Shell', mode: 'standard', enableGrounding: false }),
     });
-    expect(guestRes.status).toBe(403);
+    expect(copilotRes.status).toBe(404);
 
-    // 2. Sign in as Free tier and capture Set-Cookie
+    const forensicRes = await app.request('/api/stocks/BBG001S5V8V9/forensic-audit', { method: 'POST' });
+    expect(forensicRes.status).toBe(404);
+
     const loginRes = await app.request('/api/auth/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'tester@valueprism.app', displayName: 'Tester', tier: 'free' }),
     });
     expect(loginRes.status).toBe(200);
-    const setCookie = loginRes.headers.get('set-cookie') ?? '';
-    expect(setCookie).toContain('vp_session=');
-    const cookieHeader = setCookie.split(';')[0];
+    const cookieHeader = (loginRes.headers.get('set-cookie') ?? '').split(';')[0];
 
-    // 3. Authenticated Copilot streams cleanly with Gemini disabled by default
-    const res = await app.request(
-      '/api/copilot',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', cookie: cookieHeader },
-        body: JSON.stringify({
-          figi: 'BBG001S5V8V9',
-          query: 'Evaluate Shell shareholder yield vs capital discipline',
-          mode: 'standard',
-          enableGrounding: false,
-        }),
-      },
-      { GEMINI_ENABLED: 'false' },
-    );
-    expect(res.status).toBe(200);
-    const sseText = await res.text();
-    expect(sseText).toContain('event: meta');
-    expect(sseText).toContain('"geminiDisabled":true');
-    expect(sseText).toContain('EU_AI_ACT_ART_50');
-    expect(sseText).toContain('event: done');
-
-    // 4. Watchlist add + Tier 3 Forensic Audit
-    const wlRes = await app.request('/api/watchlist/BBG001S5V8V9', {
-      method: 'POST',
-      headers: { cookie: cookieHeader },
-    });
+    const wlRes = await app.request('/api/watchlist/BBG001S5V8V9', { method: 'POST', headers: { cookie: cookieHeader } });
     expect(wlRes.status).toBe(200);
-
-    const forensicRes = await app.request(
-      '/api/stocks/BBG001S5V8V9/forensic-audit',
-      { method: 'POST' },
-      { GEMINI_ENABLED: 'false' },
-    );
-    expect(forensicRes.status).toBe(200);
-    const forensicBody = (await forensicRes.json()) as { geminiMode: string; audit: { aiProvenance: { modelId: string } } };
-    expect(forensicBody.geminiMode).toBe('disabled');
-    expect(forensicBody.audit.aiProvenance.modelId).toBe('gemini-4-carbon');
   });
 
   it('GET /api/sync/status and POST /api/jobs/sync execute batch sync and enforce SYNC_ADMIN_TOKEN', async () => {
@@ -305,6 +263,37 @@ describe('Value Prism Hono Edge API Integration', () => {
   });
 });
 
+describe('Screener watchlistOnly boolean handling (regression: "false" must not filter)', () => {
+  const app = createApp();
+
+  it('treats watchlistOnly=false as a plain public query for anonymous and signed-in users', async () => {
+    // Anonymous: previously z.coerce.boolean() turned "false" into true -> empty watchlist result.
+    const anon = await app.request('/api/screener?watchlistOnly=false');
+    expect(anon.status).toBe(200);
+    const anonBody = (await anon.json()) as { rows: unknown[]; totalCount: number };
+    expect(anonBody.rows.length).toBeGreaterThan(0);
+    expect(anonBody.totalCount).toBeGreaterThan(0);
+
+    // Signed in with one watchlist item: =false returns the universe, =true only the watchlist.
+    const loginRes = await app.request('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'wl-false@valueprism.app', displayName: 'WL', tier: 'free' }),
+    });
+    const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0];
+    await app.request('/api/watchlist/BBG001S5V8V9', { method: 'POST', headers: { cookie } });
+
+    const falseRes = await app.request('/api/screener?watchlistOnly=false', { headers: { cookie } });
+    const falseBody = (await falseRes.json()) as { totalCount: number };
+    expect(falseBody.totalCount).toBeGreaterThan(1);
+
+    const trueRes = await app.request('/api/screener?watchlistOnly=true', { headers: { cookie } });
+    const trueBody = (await trueRes.json()) as { rows: Array<{ shareClassFigi: string }>; totalCount: number };
+    expect(trueBody.totalCount).toBe(1);
+    expect(trueBody.rows[0]?.shareClassFigi).toBe('BBG001S5V8V9');
+  });
+});
+
 describe('Production Security Hardening (fail-closed guards)', () => {
   const app = createApp();
 
@@ -333,6 +322,17 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(res.status).toBe(503);
     const body = (await res.json()) as { code: string };
     expect(body.code).toBe('SESSION_SECRET_REQUIRED');
+  });
+
+  it('clears the session cookie with the Secure flag in production', async () => {
+    const res = await app.request(
+      '/api/auth/session',
+      { method: 'DELETE' },
+      { ENVIRONMENT: 'production', SESSION_SECRET: 'production-session-secret' },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain('; Secure');
+    expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
   });
 
   it('invalidates dev-fallback-secret sessions when production runs without SESSION_SECRET', async () => {
@@ -373,12 +373,10 @@ describe('Production Security Hardening (fail-closed guards)', () => {
       user: { tier: string };
       tierRequested: string;
       tierDowngraded: boolean;
-      dailyCopilotLimit: number;
     };
     expect(proBody.user.tier).toBe('pro');
     expect(proBody.tierRequested).toBe('pro');
     expect(proBody.tierDowngraded).toBe(false);
-    expect(proBody.dailyCopilotLimit).toBe(50);
 
     // Non-allowlisted email is transparently downgraded to free instead of escalating.
     const downgradeRes = await app.request(
@@ -394,11 +392,9 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     const downBody = (await downgradeRes.json()) as {
       user: { tier: string };
       tierDowngraded: boolean;
-      dailyCopilotLimit: number;
     };
     expect(downBody.user.tier).toBe('free');
     expect(downBody.tierDowngraded).toBe(true);
-    expect(downBody.dailyCopilotLimit).toBe(5);
 
     // Production without an allowlist downgrades even the seeded demo Pro identity.
     const noAllowlistRes = await app.request(
@@ -423,10 +419,9 @@ describe('Production Security Hardening (fail-closed guards)', () => {
       body: JSON.stringify({ email: 'pro.analyst@valueprism.app', displayName: 'Demo', tier: 'pro' }),
     });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { user: { tier: string }; tierDowngraded: boolean; dailyCopilotLimit: number };
+    const body = (await res.json()) as { user: { tier: string }; tierDowngraded: boolean };
     expect(body.user.tier).toBe('pro');
     expect(body.tierDowngraded).toBe(false);
-    expect(body.dailyCopilotLimit).toBe(50);
   });
 
   it('fails closed on POST /api/jobs/sync when production runs without SYNC_ADMIN_TOKEN', async () => {
@@ -528,6 +523,47 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(meRes.status).toBe(200);
     const meBody = (await meRes.json()) as { geminiEnabled: boolean };
     expect(meBody.geminiEnabled).toBe(false);
+  });
+
+  it('mutation endpoints purge both L1 and KV HTTP caches while preserving unrelated KV keys', async () => {
+    const kvStore = new Map<string, string>();
+    const fakeKv = {
+      get: async (key: string) => kvStore.get(key) ?? null,
+      put: async (key: string, value: string) => {
+        kvStore.set(key, value);
+      },
+      delete: async (keys: string | string[]) => {
+        for (const k of Array.isArray(keys) ? keys : [keys]) kvStore.delete(k);
+      },
+      list: async ({ prefix }: { prefix?: string }) => ({
+        keys: [...kvStore.keys()].filter((k) => !prefix || k.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true,
+        cursor: '',
+      }),
+    } as unknown as NonNullable<Env['VALUE_PRISM_KV']>;
+    const env = { VALUE_PRISM_KV: fakeKv } as Env;
+    const kvApp = createApp();
+
+    const first = await kvApp.request('/api/pulse', undefined, env);
+    expect(first.headers.get('x-cache')).toBe('MISS');
+    expect([...kvStore.keys()].some((k) => k.startsWith('http-cache:'))).toBe(true);
+
+    const second = await kvApp.request('/api/pulse', undefined, env);
+    expect(second.headers.get('x-cache')).toBe('HIT');
+
+    kvStore.set('gemini:model:gemini-4-hydrogen:2026-12-10', '3');
+    const syncRes = await kvApp.request(
+      '/api/jobs/sync',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stages: ['fx_ecb'] }) },
+      env,
+    );
+    expect(syncRes.status).toBe(200);
+    // KV HTTP-cache entries purged; unrelated model-usage keys preserved.
+    expect([...kvStore.keys()].some((k) => k.startsWith('http-cache:'))).toBe(false);
+    expect(kvStore.get('gemini:model:gemini-4-hydrogen:2026-12-10')).toBe('3');
+
+    const third = await kvApp.request('/api/pulse', undefined, env);
+    expect(third.headers.get('x-cache')).toBe('MISS');
   });
 
   it('GET /api/etfs/overlap and POST /api/etfs/xray return valid overlap matrix and look-through breakdowns', async () => {

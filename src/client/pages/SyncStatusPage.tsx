@@ -410,7 +410,7 @@ export function SyncStatusPage() {
       ))}
 
       {/* Provider quotas */}
-      {(data.marketDataQuota || data.groundingQuota) && (
+      {data.marketDataQuota && (
         <section className="space-y-3">
           <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
             {t('sync.quotaTitle')}
@@ -438,35 +438,6 @@ export function SyncStatusPage() {
                     {data.marketDataQuota.restrictedExchanges.join(', ')} · {t('sync.restrictedMics')}
                   </p>
                 )}
-              </div>
-            )}
-            {data.groundingQuota && (
-              <div
-                className="rounded-xl border p-4 space-y-3"
-                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="text-sm font-bold">{t('sync.groundingQuota')}</div>
-                  {!data.groundingQuota.allowed && (
-                    <span
-                      className="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                      style={{ color: 'var(--warning-ink)', background: 'var(--warning-soft)' }}
-                    >
-                      {t('sync.status.stale')}
-                    </span>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs font-mono-num">
-                    <span style={{ color: 'var(--ink-muted)' }}>
-                      {data.groundingQuota.monthlyUsed}/{data.groundingQuota.monthlyCap} / {t('sync.perMonth')}
-                    </span>
-                    <span style={{ color: 'var(--ink-muted)' }}>
-                      {data.groundingQuota.dailyUsed}/{data.groundingQuota.dailyCap} / {t('sync.perDay')}
-                    </span>
-                  </div>
-                  <QuotaBar used={data.groundingQuota.monthlyUsed} cap={data.groundingQuota.monthlyCap} />
-                </div>
               </div>
             )}
           </div>

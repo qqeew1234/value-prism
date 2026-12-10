@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import { buildAiProvenance } from '@/shared/compliance';
+import { ADVANCED_MODEL_CHAIN, SIMPLE_MODEL } from '@/shared/model-policy';
 import type { Security, ValueTrapReport } from '@/shared/types';
-import { validateModel, type GeminiClients } from './client';
+import type { CacheStore } from '@/worker/lib/cache';
+import { validateModel, withModelCascade, type GeminiClients } from './client';
 
 export const ValueTrapOutputSchema = z.object({
   thesisStatus: z.enum(['strengthening', 'intact', 'watch_caution', 'value_trap_risk']),
@@ -23,45 +25,55 @@ export const ValueTrapOutputSchema = z.object({
 const VALUE_TRAP_JSON_SCHEMA = zodToJsonSchema(ValueTrapOutputSchema, { target: 'jsonSchema7' });
 
 /**
- * Tier 2 (gemini-4-hydrogen) & Tier 3 (gemini-4-carbon quarterly forensic mode)
- * Value Thesis vs. Value Trap Diagnostic Analyst.
+ * Tier 2: Value Thesis vs. Value Trap Diagnostic Analyst.
+ * Advanced task: cascades hydrogen -> 3.8 Flash -> 3.6 Flash -> 3.5 Flash Lite
+ * as daily (RPD) quotas are spent, then degrades to the deterministic report.
  */
 export async function analyzeValueTrap(
   security: Security,
   recentFilingUrls: string[],
   clients: GeminiClients | null,
-  forensicAuditMode = false,
+  cache?: CacheStore | null,
 ): Promise<ValueTrapReport> {
-  const model = validateModel(forensicAuditMode ? 'gemini-4-carbon' : 'gemini-4-hydrogen');
   const now = new Date().toISOString();
 
   if (clients) {
-    const prompt = [
-      `Analyze ${security.name} (${security.shareClassFigi}, ${security.countryCode}, ${security.gicsSector}) for Value Thesis vs. Value Trap risk.`,
-      `Metrics: Fwd P/E=${security.fwdPe}x, P/B=${security.pbRatio}x, EV/CFO=${security.evToCfo}x, FCF Yield=${security.fcfYieldPct}%, Shareholder Yield=${security.shareholderYieldPct}%, Piotroski F-Score=${security.piotroskiFScore}/9, ETF Overlap=${security.etfOverlapCount}/7.`,
-      'Rules: Strictly impersonal analytical research (SEC Publisher Exclusion). Surface data gaps in missingContextFlags rather than fabricating facts.',
-    ].join('\n');
+    try {
+      const prompt = [
+        `Analyze ${security.name} (${security.shareClassFigi}, ${security.countryCode}, ${security.gicsSector}) for Value Thesis vs. Value Trap risk.`,
+        `Metrics: Fwd P/E=${security.fwdPe}x, P/B=${security.pbRatio}x, EV/CFO=${security.evToCfo}x, FCF Yield=${security.fcfYieldPct}%, Shareholder Yield=${security.shareholderYieldPct}%, Piotroski F-Score=${security.piotroskiFScore}/9, ETF Overlap=${security.etfOverlapCount}/7.`,
+        'Rules: Strictly impersonal analytical research (SEC Publisher Exclusion). Surface data gaps in missingContextFlags rather than fabricating facts.',
+      ].join('\n');
 
-    const interaction = await clients.v1.interactions.create({
-      model,
-      input: prompt,
-      generation_config: { thinking_level: forensicAuditMode ? 'high' : 'low' },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: VALUE_TRAP_JSON_SCHEMA as Record<string, unknown>,
-      },
-    });
+      const { result: interaction, modelUsed } = await withModelCascade(
+        ADVANCED_MODEL_CHAIN.map((m) => validateModel(m)),
+        async (m) =>
+          clients.v1.interactions.create({
+            model: m,
+            input: prompt,
+            generation_config: { thinking_level: 'low' },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: VALUE_TRAP_JSON_SCHEMA as Record<string, unknown>,
+            },
+          }),
+        { cache },
+      );
 
-    const parsed = ValueTrapOutputSchema.parse(JSON.parse(interaction.output_text ?? '{}'));
-    const urls = Array.from(new Set([...recentFilingUrls, ...parsed.citations.map((c) => c.sourceUrl)]));
-    return {
-      id: `vtr-${security.id}-${Date.now()}`,
-      securityId: security.id,
-      ...parsed,
-      aiProvenance: buildAiProvenance(model, urls, now),
-      generatedAt: now,
-    };
+      const parsed = ValueTrapOutputSchema.parse(JSON.parse(interaction.output_text ?? '{}'));
+      const urls = Array.from(new Set([...recentFilingUrls, ...parsed.citations.map((c) => c.sourceUrl)]));
+      return {
+        id: `vtr-${security.id}-${Date.now()}`,
+        securityId: security.id,
+        ...parsed,
+        aiProvenance: buildAiProvenance(modelUsed, urls, now),
+        generatedAt: now,
+      };
+    } catch {
+      // Every model in the chain exhausted/unavailable, or unparsable output:
+      // deterministic diagnostic below.
+    }
   }
 
   const thesisStatus =
@@ -91,7 +103,7 @@ export async function analyzeValueTrap(
       sourceUrl: url,
       asOfDate: now.slice(0, 10),
     })),
-    aiProvenance: buildAiProvenance(model, recentFilingUrls, now),
+    aiProvenance: buildAiProvenance(SIMPLE_MODEL, recentFilingUrls, now),
     generatedAt: now,
   };
 }

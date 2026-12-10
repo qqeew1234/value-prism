@@ -47,20 +47,70 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const path = location.pathname;
-    const label = path.startsWith('/screener')
-      ? t('nav.screener')
-      : path.startsWith('/compare')
-        ? t('nav.compare')
-        : path.startsWith('/stocks/')
-          ? t('route.workbench')
-          : path.startsWith('/etfs')
-            ? t('nav.etfs')
-            : path.startsWith('/wire')
-              ? t('nav.wire')
-              : path.startsWith('/sync')
-                ? t('nav.syncStatus')
-                : t('nav.pulse');
+    const isEtfDetail = path.startsWith('/etfs/');
+    const isStockDetail = path.startsWith('/stocks/');
+    const known =
+      path === '/' ||
+      path === '/screener' ||
+      path === '/compare' ||
+      path === '/etfs' ||
+      isEtfDetail ||
+      path === '/wire' ||
+      path === '/sync' ||
+      isStockDetail;
+    const label = !known
+      ? 'Page Not Found'
+      : path.startsWith('/screener')
+        ? t('nav.screener')
+        : path.startsWith('/compare')
+          ? t('nav.compare')
+          : isStockDetail
+            ? t('route.workbench')
+            : path.startsWith('/etfs')
+              ? t('nav.etfs')
+              : path.startsWith('/wire')
+                ? t('nav.wire')
+                : path.startsWith('/sync')
+                  ? t('nav.syncStatus')
+                  : t('nav.pulse');
     document.title = `Value Prism — ${label}`;
+
+    // Per-route canonical + meta description. The static index.html canonical points at "/",
+    // which would tell crawlers every route duplicates the home page; keep it self-referencing.
+    const canonicalUrl = `https://valueprism.yunyun.page${path === '/' ? '/' : path}`;
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = canonicalUrl;
+
+    const etfTicker = isEtfDetail ? path.slice('/etfs/'.length).toUpperCase() : null;
+    const description = !known
+      ? 'This page does not exist in the Value Prism terminal.'
+      : path === '/screener'
+        ? 'Filter 23 developed-market value equities by valuation, Piotroski F-Score, shareholder yield, ETF overlap and thesis status.'
+        : path === '/compare'
+          ? 'Compare up to 4 developed-market value equities side by side with normalized returns and factor medians.'
+          : path === '/etfs'
+            ? 'The 7 anchor global value ETFs compared: sector/country breakdowns, pairwise overlap, rebalancing diffs and look-through X-Ray.'
+            : isEtfDetail
+              ? `${etfTicker} anchor ETF holdings, sector and country breakdowns, and recent rebalancing events across 23 developed markets.`
+              : isStockDetail
+                ? 'Value-trap workbench: multi-exchange listings, sector-relative factor percentiles, Piotroski signals, filings and catalyst news.'
+                : path === '/wire'
+                  ? 'Primary regulatory filings (SEC EDGAR, JP EDINET, UK RNS, EU) and deduplicated catalyst news clusters for developed value equities.'
+                  : path === '/sync'
+                    ? 'Per-source sync health, quotas and last-run evidence for every Value Prism ingestion pipeline.'
+                    : 'Value Prism tracks the union of 7 global developed-market value ETFs across 23 MSCI World markets — prices, filings, catalysts, and impersonal AI value-trap research.';
+    let metaDescription = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (!metaDescription) {
+      metaDescription = document.createElement('meta');
+      metaDescription.name = 'description';
+      document.head.appendChild(metaDescription);
+    }
+    metaDescription.content = description;
   }, [location.pathname, t]);
 
   const { data: ribbonData } = useApiResource<{

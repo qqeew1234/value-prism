@@ -33,7 +33,7 @@ export function AiProvenanceBadge({ provenance }: AiProvenanceBadgeProps) {
 
       {open && (
         <div
-          className="absolute right-0 mt-2 w-80 rounded-xl p-4 border z-50 text-left"
+          className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl p-4 border z-50 text-left"
           style={{
             background: 'var(--bg-surface)',
             borderColor: 'var(--border-default)',

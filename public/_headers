@@ -16,8 +16,23 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
   Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
   Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-ZdfDsiqvUmg8zJyNixYBJKqPYdArT3biX++jX5vQNDg=' https://yunyun.page; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://yunyun.page https://*.yunyun.page; connect-src 'self' https://yunyun.page; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 
 # Content-hashed bundles are immutable — cache them aggressively at the edge and browser.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The SPA document must revalidate so new deploys are picked up immediately.
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+# Small static metadata files: short-lived caching keeps crawlers/clients fresh.
+/favicon.svg
+  Cache-Control: public, max-age=86400, must-revalidate
+
+/robots.txt
+  Cache-Control: public, max-age=3600
+
+/sitemap.xml
+  Cache-Control: public, max-age=3600

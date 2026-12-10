@@ -1,5 +1,4 @@
 import { Hono, type Context } from 'hono';
-import { streamSSE } from 'hono/streaming';
 import {
   computeFactorPercentiles,
   computePairwiseEtfOverlap,
@@ -13,7 +12,6 @@ import { ValuePrismRepository } from './db/repository';
 import { createCacheStore, InMemoryCacheStore } from './lib/cache';
 import { logStructured } from './lib/logger';
 import {
-  getDailyCopilotLimit,
   isProductionEnvironment,
   ProductionSecretError,
   resolveSessionSecret,
@@ -25,7 +23,6 @@ import {
   AuthSessionBodySchema,
   BarsParamsSchema,
   CompareParamsSchema,
-  CopilotBodySchema,
   IngestHoldingsBodySchema,
   PortfolioXRayBodySchema,
   ScreenerParamsSchema,
@@ -34,11 +31,11 @@ import {
   WireParamsSchema,
 } from './schemas';
 import {
+  authorizeSyncTrigger,
   getAuthenticatedUser,
   resolveRequestedTier,
-  verifySyncTokenConstantTime,
 } from './lib/requestAuth';
-import { createHttpCacheMiddleware } from './middleware/cache';
+import { createHttpCacheMiddleware, invalidateHttpCaches } from './middleware/cache';
 import { buildPrimaryListingMap, buildPrimaryTickerMap } from './lib/listings';
 
 export type { Env };
@@ -49,15 +46,22 @@ import {
   DEFAULT_TWELVE_DATA_MINUTE_CAP,
   readMarketDataQuota,
 } from './services/market-data';
-import { createGeminiClients, getGeminiMode, isGeminiEnabled } from './services/gemini/client';
-import { readGroundingQuota, streamCopilotResponse } from './services/gemini/copilot';
-import { analyzeValueTrap } from './services/gemini/valueTrapAnalyst';
+import { getGeminiMode, isGeminiEnabled, readModelUsageSummary } from './services/gemini/client';
+import { ALLOWED_GEMINI_MODELS } from '@/shared/model-policy';
 import { ALL_SYNC_STAGES, runDailyUniverseSync } from './services/sync/pipeline';
 import { buildSyncHealthReport } from './services/sync/health';
 
 
 
 
+
+/** Twelve Data credit caps (env-overridable, shared provider defaults). */
+function twelveDataCaps(env: Env | undefined): { dailyCap: number; minuteCap: number } {
+  return {
+    dailyCap: Number(env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP),
+    minuteCap: Number(env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP),
+  };
+}
 
 /** Applies the shared security-header policy to a response's header set. */
 function applySecurityHeaders(c: Context<{ Bindings: Env }>, target?: Headers): void {
@@ -73,7 +77,7 @@ export function createApp() {
 
   // Security headers on worker-generated responses. Static asset responses (SPA document,
   // /assets/*) never reach the worker (`run_worker_first: ["/api/*"]`) and get the identical
-  // policy from public/_headers — both derive from src/shared/securityHeaders.ts.
+  // policy from public/_headers - both derive from src/shared/securityHeaders.ts.
   app.use('/api/*', async (c, next) => {
     await next();
     applySecurityHeaders(c);
@@ -114,12 +118,9 @@ export function createApp() {
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const audit = await repo.auditAllowlistCompliance();
     const provider = createMarketDataProvider(c.env ?? {}, cache);
-    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
-    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-    const tdDailyCap = Number(c.env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
-    const tdMinCap = Number(c.env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
-    const [groundingQuota, marketDataQuota] = await Promise.all([
-      readGroundingQuota(cache, monthlyCap, dailyCap),
+    const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
+    const [geminiUsage, marketDataQuota] = await Promise.all([
+      readModelUsageSummary(cache, [...ALLOWED_GEMINI_MODELS]),
       readMarketDataQuota(cache, tdDailyCap, tdMinCap),
     ]);
 
@@ -136,8 +137,8 @@ export function createApp() {
       marketDataQuota,
       geminiEnabled: isGeminiEnabled(c.env),
       geminiMode: getGeminiMode(c.env),
+      geminiUsage,
       universeAudit: audit,
-      groundingQuota,
       timestamp: new Date().toISOString(),
     });
   });
@@ -433,19 +434,12 @@ export function createApp() {
       return c.json({
         authenticated: false,
         user: null,
-        dailyCopilotLimit: 0,
-        dailyCopilotUsed: 0,
         geminiEnabled,
       });
     }
-    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
-    const ymd = new Date().toISOString().slice(0, 10);
-    const used = Number.parseInt((await cache.get(`quota:copilot:user:${user.userId}:${ymd}`)) ?? '0', 10) || 0;
     return c.json({
       authenticated: true,
       user,
-      dailyCopilotLimit: getDailyCopilotLimit(user.tier),
-      dailyCopilotUsed: used,
       geminiEnabled,
     });
   });
@@ -493,13 +487,12 @@ export function createApp() {
       user: { userId, email, displayName: parsed.data.displayName, tier },
       tierRequested: parsed.data.tier,
       tierDowngraded: tierResolution.downgraded,
-      dailyCopilotLimit: getDailyCopilotLimit(tier),
-      dailyCopilotUsed: 0,
     });
   });
 
   app.delete('/api/auth/session', (c) => {
-    c.header('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+    const secureFlag = isProductionEnvironment(c.env) ? '; Secure' : '';
+    c.header('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`);
     return c.json({ authenticated: false, user: null });
   });
 
@@ -513,7 +506,7 @@ export function createApp() {
 
   app.post('/api/watchlist/:figi', async (c) => {
     const user = await getAuthenticatedUser(c);
-    if (!user) return c.json({ error: 'Sign in required to save Watchlist items' }, 401);
+    if (!user) return c.json({ error: 'Sign in required to save Watchlist items', code: 'AUTH_REQUIRED' }, 401);
     const repo = new ValuePrismRepository(c.env?.DB);
     const ok = await repo.addWatchlistItem(user.userId, c.req.param('figi'));
     if (!ok) return c.json({ error: 'Security not found in developed universe' }, 404);
@@ -523,7 +516,7 @@ export function createApp() {
 
   app.delete('/api/watchlist/:figi', async (c) => {
     const user = await getAuthenticatedUser(c);
-    if (!user) return c.json({ error: 'Sign in required' }, 401);
+    if (!user) return c.json({ error: 'Sign in required', code: 'AUTH_REQUIRED' }, 401);
     const repo = new ValuePrismRepository(c.env?.DB);
     await repo.removeWatchlistItem(user.userId, c.req.param('figi'));
     const figis = await repo.getWatchlistFigis(user.userId);
@@ -594,10 +587,7 @@ export function createApp() {
       return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
     }
 
-    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
-    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-
-    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, sectorSecurities, groundingQuota] =
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, sectorSecurities] =
       await Promise.all([
         repo.getListingsForSecurity(security.id),
         repo.getHoldingsForSecurity(security.id),
@@ -606,7 +596,6 @@ export function createApp() {
         repo.getFilings(security.id),
         fetchEcbFxRates(cache),
         repo.getSecuritiesBySector(security.gicsSector),
-        readGroundingQuota(cache, monthlyCap, dailyCap),
       ]);
     const securities = [...sectorSecurities].sort(
       (a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions,
@@ -659,7 +648,6 @@ export function createApp() {
       news: secNews,
       filings: secFilings,
       fx,
-      groundingQuota,
     });
   });
 
@@ -680,31 +668,6 @@ export function createApp() {
       return c.json({ error: `Bars not found for ${figi}` }, 404);
     }
     return c.json(result);
-  });
-
-  app.post('/api/stocks/:figi/forensic-audit', async (c) => {
-    const figi = c.req.param('figi');
-    const repo = new ValuePrismRepository(c.env?.DB);
-    const security = await repo.getSecurityByIdentifier(figi);
-    if (!security) {
-      return c.json({ error: `Security not found: ${figi}` }, 404);
-    }
-    const filings = await repo.getFilings(security.id);
-
-    const geminiEnabled = isGeminiEnabled(c.env);
-    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
-    const urls = filings.map((f) => f.sourceUrl);
-    const fallbackUrls = urls.length > 0 ? urls : [`https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(security.name)}`];
-
-    const audit = await analyzeValueTrap(security, fallbackUrls, clients, true);
-    await repo.saveForensicAudit(audit);
-    l1HttpCache.clear();
-
-    return c.json({
-      geminiEnabled,
-      geminiMode: getGeminiMode(c.env),
-      audit,
-    });
   });
 
   app.get('/api/wire', async (c) => {
@@ -741,102 +704,6 @@ export function createApp() {
     return c.json({ news, filings });
   });
 
-  app.post('/api/copilot', async (c) => {
-    const rawBody = await c.req.json().catch(() => null);
-    const parsed = CopilotBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid copilot request body', issues: parsed.error.issues }, 400);
-    }
-
-    const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
-    const user = await getAuthenticatedUser(c);
-
-    if (!user) {
-      return c.json(
-        {
-          error: 'Sign in required for interactive Research Copilot. Pre-generated Value-Trap reports and daily briefings remain freely accessible.',
-          code: 'AUTH_REQUIRED',
-        },
-        403,
-      );
-    }
-
-    const dailyLimit = getDailyCopilotLimit(user.tier);
-    const ymd = new Date().toISOString().slice(0, 10);
-    const quotaKey = `quota:copilot:user:${user.userId}:${ymd}`;
-    const usedToday = await cache.increment(quotaKey, 86400 * 2);
-    if (usedToday > dailyLimit) {
-      return c.json(
-        {
-          error: `Daily Copilot limit reached (${dailyLimit}/day for ${user.tier} tier).`,
-          code: 'TIER_QUOTA_EXCEEDED',
-          tier: user.tier,
-          dailyLimit,
-        },
-        429,
-      );
-    }
-
-    const repo = new ValuePrismRepository(c.env?.DB);
-    let context = {};
-    if (parsed.data.figi) {
-      const security = await repo.getSecurityByIdentifier(parsed.data.figi);
-      if (security) {
-        const [listings, holdings, filings, news, valueTrapReport, peerSecurities] = await Promise.all([
-          repo.getListingsForSecurity(security.id),
-          repo.getHoldingsForSecurity(security.id),
-          repo.getFilings(security.id),
-          repo.getNewsClusters(security.id),
-          repo.getValueTrapReport(security.id),
-          repo.getSecuritiesBySector(security.gicsSector),
-        ]);
-        const peers = peerSecurities
-          .filter((s) => s.id !== security.id)
-          .slice(0, 6)
-          .map((p) => ({
-            name: p.name,
-            countryCode: p.countryCode,
-            fwdPe: p.fwdPe,
-            pbRatio: p.pbRatio,
-            piotroskiFScore: p.piotroskiFScore,
-          }));
-        context = {
-          security,
-          listings,
-          etfWeights: holdings.map((h) => ({ etfTicker: h.etfTicker, weightPct: h.weightPct })),
-          filings,
-          news,
-          valueTrapReport,
-          peers,
-        };
-      }
-    }
-
-    const geminiEnabled = isGeminiEnabled(c.env);
-    const clients = createGeminiClients(c.env?.GEMINI_API_KEY, geminiEnabled);
-    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
-    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-
-    return streamSSE(c, async (stream) => {
-      for await (const event of streamCopilotResponse({
-        query: parsed.data.query,
-        mode: parsed.data.mode,
-        enableGrounding: parsed.data.enableGrounding,
-        geminiEnabled,
-        context,
-        clients,
-        cache,
-        monthlyCap,
-        dailyCap,
-      })) {
-        await stream.writeSSE({
-          event: event.type,
-          data: JSON.stringify(event.data),
-        });
-      }
-    });
-  });
-
   app.get('/api/sync/status', async (c) => {
     const repo = new ValuePrismRepository(c.env?.DB);
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
@@ -844,8 +711,7 @@ export function createApp() {
     const latestCachedRaw = await cache.get('sync:latest');
     const latestCached = latestCachedRaw ? JSON.parse(latestCachedRaw) : null;
     const provider = createMarketDataProvider(c.env ?? {}, cache);
-    const tdDailyCap = Number(c.env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
-    const tdMinCap = Number(c.env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
     const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
 
     return c.json({
@@ -872,15 +738,12 @@ export function createApp() {
 
   // Per-source sync health for the /sync status page. Derived from recorded sync runs (sync_runs
   // / KV sync:latest) plus latest stored-data evidence; performs no live outbound API pings so
-  // metered providers (Twelve Data, Gemini grounding) are never drained by a status check.
+  // metered providers (Twelve Data, Gemini) are never drained by a status check.
   app.get('/api/sync/health', async (c) => {
     const repo = new ValuePrismRepository(c.env?.DB);
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const provider = createMarketDataProvider(c.env ?? {}, cache);
-    const monthlyCap = Number(c.env?.GROUNDING_MONTHLY_CAP ?? 4800);
-    const dailyCap = Number(c.env?.GROUNDING_DAILY_CAP ?? 1400);
-    const tdDailyCap = Number(c.env?.TWELVE_DATA_DAILY_CAP ?? DEFAULT_TWELVE_DATA_DAILY_CAP);
-    const tdMinCap = Number(c.env?.TWELVE_DATA_MINUTE_CAP ?? DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
 
     const emptyEvidence = (): SyncStoreEvidence => ({
       fxAsOfDate: null,
@@ -917,17 +780,14 @@ export function createApp() {
       }
     }
 
-    const [groundingQuota, marketDataQuota] = await Promise.all([
-      readGroundingQuota(cache, monthlyCap, dailyCap),
-      readMarketDataQuota(cache, tdDailyCap, tdMinCap),
-    ]);
+    const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
 
     const report = buildSyncHealthReport({
       now: new Date(),
       recentRuns,
       evidence,
       // GitHub Actions schedules (sync-daily.yml 06:00 stage-by-stage, sync-ishares-csv.yml 06:30),
-      // not Cloudflare Worker Cron — the workflows call POST /api/jobs/sync and /api/jobs/ingest-holdings.
+      // not Cloudflare Worker Cron - the workflows call POST /api/jobs/sync and /api/jobs/ingest-holdings.
       cronSchedule: '0 6 * * 1-5 · 30 6 * * 1-5',
       tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
       environment: c.env?.ENVIRONMENT ?? 'development',
@@ -949,7 +809,6 @@ export function createApp() {
         hasOpenFigi: Boolean(c.env?.OPENFIGI_API_KEY),
         hasLiveEtfCsv: c.env?.ENABLE_LIVE_ETF_CSV === 'true',
         marketDataQuota,
-        groundingQuota,
       },
     });
 
@@ -958,23 +817,8 @@ export function createApp() {
   });
 
   app.post('/api/jobs/sync', async (c) => {
-    const expectedToken = c.env?.SYNC_ADMIN_TOKEN?.trim();
-    if (!expectedToken) {
-      // Fail-closed: an open batch-sync trigger (heavy D1/KV + external API fan-out) must never
-      // be publicly invocable on the deployed edge.
-      if (isProductionEnvironment(c.env)) {
-        return c.json(
-          { error: 'SYNC_ADMIN_TOKEN must be configured in production before batch sync can be triggered.', code: 'SYNC_TOKEN_REQUIRED' },
-          503,
-        );
-      }
-    } else {
-      const provided = c.req.header('x-sync-token');
-      const valid = await verifySyncTokenConstantTime(provided, expectedToken);
-      if (!valid) {
-        return c.json({ error: 'Unauthorized sync trigger' }, 401);
-      }
-    }
+    const unauthorized = await authorizeSyncTrigger(c, 'batch sync');
+    if (unauthorized) return unauthorized;
 
     const rawBody = await c.req.json().catch(() => ({}));
     const parsed = SyncJobBodySchema.safeParse(rawBody);
@@ -991,27 +835,14 @@ export function createApp() {
       enableLiveEtfCsvFetch: parsed.data.enableLiveEtfCsvFetch,
       updateExistingOnly: parsed.data.updateExistingOnly,
     });
-    l1HttpCache.clear();
+    await invalidateHttpCaches(l1HttpCache, c.env?.VALUE_PRISM_KV);
 
     return c.json(result);
   });
 
   app.post('/api/jobs/ingest-holdings', async (c) => {
-    const expectedToken = c.env?.SYNC_ADMIN_TOKEN?.trim();
-    if (!expectedToken) {
-      if (isProductionEnvironment(c.env)) {
-        return c.json(
-          { error: 'SYNC_ADMIN_TOKEN must be configured in production before holdings ingestion can be triggered.', code: 'SYNC_TOKEN_REQUIRED' },
-          503,
-        );
-      }
-    } else {
-      const provided = c.req.header('x-sync-token');
-      const valid = await verifySyncTokenConstantTime(provided, expectedToken);
-      if (!valid) {
-        return c.json({ error: 'Unauthorized holdings ingestion trigger' }, 401);
-      }
-    }
+    const unauthorized = await authorizeSyncTrigger(c, 'holdings ingestion');
+    if (unauthorized) return unauthorized;
 
     const rawBody = await c.req.json().catch(() => ({}));
     const parsed = IngestHoldingsBodySchema.safeParse(rawBody);
@@ -1037,7 +868,7 @@ export function createApp() {
       enableLiveEtfCsvFetch: false,
       updateExistingOnly: parsed.data.updateExistingOnly,
     });
-    l1HttpCache.clear();
+    await invalidateHttpCaches(l1HttpCache, c.env?.VALUE_PRISM_KV);
 
     return c.json(result);
   });

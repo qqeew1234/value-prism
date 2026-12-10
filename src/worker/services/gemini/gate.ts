@@ -1,4 +1,6 @@
-import { validateModel, type GeminiClients } from './client';
+import { GATE_MODEL } from '@/shared/model-policy';
+import type { CacheStore } from '@/worker/lib/cache';
+import { validateModel, withModelCascade, type GeminiClients } from './client';
 
 export interface MaterialityGateResult {
   modelId: 'gemini-decision-1';
@@ -14,59 +16,71 @@ const HIGH_SIGNAL_KEYWORDS = /(buyback|repurchase|dividend|form 4|insider|5%|act
 /**
  * Tier 0: Calibrated zero-output-token materiality gate using gemini-decision-1 (v1beta Decisions API).
  * Filters out pure intraday price-chatter noise before invoking generative models.
+ * The gate is a dedicated-model task (no cascade): on quota exhaustion or API
+ * failure it degrades to the deterministic keyword fallback.
  */
 export async function evaluateNewsMateriality(
   headlineAndSnippet: string,
   clients: GeminiClients | null,
+  cache?: CacheStore | null,
 ): Promise<MaterialityGateResult> {
-  const model = validateModel('gemini-decision-1');
+  const model = validateModel(GATE_MODEL);
 
   if (clients) {
-    const result = await clients.v1beta.decisions.create({
-      model,
-      input: headlineAndSnippet,
-      questions: {
-        is_fundamental_catalyst: {
-          type: 'noul',
-          instructions:
-            'Does this financial headline describe a fundamental value catalyst (buyback, dividend change, activist >5% stake, insider cluster buying, M&A/spin-off, earnings guidance, governance reform) rather than routine intraday price chatter?',
-        },
-        catalyst_priority: {
-          type: 'choice',
-          instructions: 'Classify the fundamental materiality priority of this value-equity news item.',
-          criteria: {
-            high: 'Direct capital allocation, M&A/spin-off, activist stake, or major earnings/balance-sheet catalyst.',
-            medium: 'Notable operational update or sector-level fundamental news.',
-            noise_price_chatter: 'Routine stock price movement recap or technical chatter without fundamental news.',
-          },
-        },
-      },
-    });
+    try {
+      const { result } = await withModelCascade(
+        [model],
+        async (m) =>
+          clients.v1beta.decisions.create({
+            model: m,
+            input: headlineAndSnippet,
+            questions: {
+              is_fundamental_catalyst: {
+                type: 'noul',
+                instructions:
+                  'Does this financial headline describe a fundamental value catalyst (buyback, dividend change, activist >5% stake, insider cluster buying, M&A/spin-off, earnings guidance, governance reform) rather than routine intraday price chatter?',
+              },
+              catalyst_priority: {
+                type: 'choice',
+                instructions: 'Classify the fundamental materiality priority of this value-equity news item.',
+                criteria: {
+                  high: 'Direct capital allocation, M&A/spin-off, activist stake, or major earnings/balance-sheet catalyst.',
+                  medium: 'Notable operational update or sector-level fundamental news.',
+                  noise_price_chatter: 'Routine stock price movement recap or technical chatter without fundamental news.',
+                },
+              },
+            },
+          }),
+        { cache },
+      );
 
-    const noulAnswer = result.answers?.is_fundamental_catalyst;
-    const choiceAnswer = result.answers?.catalyst_priority;
-    const prob = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.noul ?? 0.5) : 0.5;
-    const conf = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.confidence ?? 0.8) : 0.8;
-    const priority =
-      choiceAnswer && choiceAnswer.type === 'choice' && choiceAnswer.choice
-        ? (choiceAnswer.choice as MaterialityGateResult['priority'])
-        : prob >= 0.65
-          ? 'high'
-          : prob >= 0.4
-            ? 'medium'
-            : 'noise_price_chatter';
+      const noulAnswer = result.answers?.is_fundamental_catalyst;
+      const choiceAnswer = result.answers?.catalyst_priority;
+      const prob = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.noul ?? 0.5) : 0.5;
+      const conf = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.confidence ?? 0.8) : 0.8;
+      const priority =
+        choiceAnswer && choiceAnswer.type === 'choice' && choiceAnswer.choice
+          ? (choiceAnswer.choice as MaterialityGateResult['priority'])
+          : prob >= 0.65
+            ? 'high'
+            : prob >= 0.4
+              ? 'medium'
+              : 'noise_price_chatter';
 
-    return {
-      modelId: 'gemini-decision-1',
-      isFundamentalCatalyst: prob >= 0.55 && priority !== 'noise_price_chatter',
-      probability: Number(prob.toFixed(3)),
-      confidence: Number(conf.toFixed(3)),
-      priority,
-      outputTokensUsed: 0,
-    };
+      return {
+        modelId: 'gemini-decision-1',
+        isFundamentalCatalyst: prob >= 0.55 && priority !== 'noise_price_chatter',
+        probability: Number(prob.toFixed(3)),
+        confidence: Number(conf.toFixed(3)),
+        priority,
+        outputTokensUsed: 0,
+      };
+    } catch {
+      // Quota exhausted or API failure: fall through to the deterministic gate.
+    }
   }
 
-  // Deterministic local fallback when GEMINI_API_KEY is unset
+  // Deterministic local fallback (also used when GEMINI_API_KEY is unset)
   const matched = HIGH_SIGNAL_KEYWORDS.test(headlineAndSnippet);
   return {
     modelId: 'gemini-decision-1',

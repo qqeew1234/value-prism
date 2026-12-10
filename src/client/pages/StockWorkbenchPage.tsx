@@ -8,19 +8,15 @@ import {
   Award,
   Layers,
   Star,
-  FileSearch,
   GitCompareArrows,
 } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
-import { fetchJson } from '@/client/lib/api';
-import { invalidateApiCache } from '@/client/lib/apiCache';
 import { useApiResource } from '@/client/lib/useApiResource';
 import { EmptyState, ErrorState, PageSkeleton } from '@/client/components/AsyncState';
 import { ValuePrismChart } from '@/client/components/charts/ValuePrismChart';
 import { AiProvenanceBadge } from '@/client/components/compliance/AiProvenanceBadge';
 import { MarketDelayBadge } from '@/client/components/compliance/MarketDelayBadge';
-import { ResearchCopilotPanel } from '@/client/components/copilot/ResearchCopilotPanel';
 import { formatCurrencyValue, formatMultiple, formatPct, normalizeLondonPence } from '@/shared/currency';
 import { PIOTROSKI_SIGNAL_ROWS } from '@/shared/piotroski';
 import type {
@@ -54,7 +50,6 @@ interface StockDetailResponse {
   peers: Array<Security & { primaryTicker: string; primaryMic: string; thesisStatus: string }>;
   news: NewsEventCluster[];
   filings: RegulatoryFiling[];
-  groundingQuota: { monthlyUsed: number; monthlyCap: number; dailyUsed: number; dailyCap: number };
 }
 
 interface StockBarsResponse {
@@ -80,25 +75,6 @@ export function StockWorkbenchPage() {
   const [range, setRange] = useState<'1M' | '3M' | '6M' | '1Y'>('6M');
   const [selectedBenchmarkEtf, setSelectedBenchmarkEtf] = useState('');
   const [activeTab, setActiveTab] = useState<'news' | 'filings' | 'etfs'>('news');
-  const [forensicAudit, setForensicAudit] = useState<{ audit: ValueTrapReport; geminiMode: string } | null>(null);
-  const [runningForensic, setRunningForensic] = useState(false);
-
-  const runForensicAudit = async () => {
-    if (!figi || runningForensic) return;
-    setRunningForensic(true);
-    try {
-      const data = await fetchJson<{ audit: ValueTrapReport; geminiMode: string }>(
-        `/api/stocks/${encodeURIComponent(figi)}/forensic-audit`,
-        { method: 'POST' },
-      );
-      setForensicAudit(data);
-      invalidateApiCache(`/api/stocks/${encodeURIComponent(figi)}`);
-    } catch {
-      // Failure keeps the pre-generated report visible; the button re-enables for retry.
-    } finally {
-      setRunningForensic(false);
-    }
-  };
 
   useEffect(() => {
     setSelectedListingId('');
@@ -121,7 +97,7 @@ export function StockWorkbenchPage() {
     return <PageSkeleton />;
   }
 
-  const { security, listings, etfHoldings, valueTrapReport, sectorMedians, factorPercentiles, peers, news, filings, groundingQuota } = detail;
+  const { security, listings, etfHoldings, valueTrapReport, sectorMedians, factorPercentiles, peers, news, filings } = detail;
   const defaultPrimaryListing = listings.find((l) => l.isPrimary) ?? listings[0];
   const activeListingId = selectedListingId || defaultPrimaryListing.id;
   const activeListing = listings.find((l) => l.id === activeListingId) ?? defaultPrimaryListing;
@@ -131,7 +107,7 @@ export function StockWorkbenchPage() {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
       {/* Left 65% (8 cols): Header, Chart, Quantitative Strip, Peers, Tabs */}
-      <div className="xl:col-span-8 space-y-6">
+      <div className="xl:col-span-8 space-y-6 min-w-0">
         {/* Equity Header */}
         <section
           className="rounded-xl border p-5 space-y-4"
@@ -610,7 +586,7 @@ export function StockWorkbenchPage() {
               <div className="space-y-4">
                 {news.map((n) => (
                   <div key={n.id} className="space-y-1.5 pb-4 border-b last:border-b-0 last:pb-0" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold uppercase" style={{ color: 'var(--accent-blue)' }}>
                         {n.catalystType.replace('_', ' ')}
                       </span>
@@ -698,15 +674,15 @@ export function StockWorkbenchPage() {
         </section>
       </div>
 
-      {/* Right 35% (4 cols): Docked Gemini 4 Value-Trap Card + Streaming Research Copilot */}
-      <aside className="xl:col-span-4 space-y-6">
+      {/* Right 35% (4 cols): Docked Gemini Value-Trap Card */}
+      <aside className="xl:col-span-4 space-y-6 min-w-0">
         {valueTrapReport && (
           <section
             className="rounded-xl border p-5 space-y-4"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
                 <div className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-ai)' }}>
                   Value Thesis vs. Value Trap
                 </div>
@@ -796,37 +772,8 @@ export function StockWorkbenchPage() {
               </div>
             )}
 
-            <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-              <button
-                type="button"
-                onClick={() => void runForensicAudit()}
-                disabled={runningForensic}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
-              >
-                <FileSearch className="w-3.5 h-3.5" style={{ color: 'var(--accent-ai)' }} aria-hidden="true" />
-                {runningForensic ? 'Running Tier 3 Audit…' : 'Run Quarterly Forensic Audit (gemini-4-carbon)'}
-              </button>
-              {forensicAudit && (
-                <div className="mt-2.5 rounded-lg border p-3 text-xs space-y-1.5" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
-                  <div className="flex items-center justify-between font-mono-num">
-                    <span className="font-bold" style={{ color: 'var(--accent-ai)' }}>
-                      {forensicAudit.audit.aiProvenance.modelId}
-                    </span>
-                    <span style={{ color: 'var(--ink-muted)' }}>mode: {forensicAudit.geminiMode}</span>
-                  </div>
-                  <p style={{ color: 'var(--ink-secondary)' }}>{forensicAudit.audit.bullCaseSummary}</p>
-                </div>
-              )}
-            </div>
           </section>
         )}
-
-        <ResearchCopilotPanel
-          figi={security.shareClassFigi}
-          securityName={security.name}
-          initialQuota={groundingQuota}
-        />
       </aside>
     </div>
   );

@@ -5,7 +5,7 @@
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "GEMINI_ENABLED": "false",
+    "GEMINI_ENABLED": "true",
     "ENABLE_LIVE_ETF_CSV": "false",
     "ENVIRONMENT": "development"
   },

@@ -51,7 +51,6 @@ function config(overrides: Partial<SyncHealthConfig> = {}): SyncHealthConfig {
     hasOpenFigi: true,
     hasLiveEtfCsv: false,
     marketDataQuota: { dailyUsed: 10, dailyCap: 700, minuteUsed: 1, minuteCap: 7, restrictedExchanges: [] },
-    groundingQuota: { allowed: true, monthlyUsed: 5, monthlyCap: 4800, dailyUsed: 1, dailyCap: 1400 },
     ...overrides,
   };
 }

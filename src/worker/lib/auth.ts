@@ -11,10 +11,6 @@ export interface SessionUser {
 export const SESSION_COOKIE_NAME = 'vp_session';
 const DEFAULT_DEV_SECRET = 'value-prism-local-dev-session-secret';
 
-export function getDailyCopilotLimit(tier: UserTier): number {
-  return tier === 'pro' ? 50 : 5;
-}
-
 /** True when the worker is running with `ENVIRONMENT=production` (deployed edge). */
 export function isProductionEnvironment(env: { ENVIRONMENT?: string } | undefined): boolean {
   return env?.ENVIRONMENT === 'production';

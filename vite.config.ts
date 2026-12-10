@@ -18,6 +18,9 @@ export default defineConfig({
     },
   },
   build: {
+    // The Cloudflare Vite plugin emits Worker source maps by default; opt out explicitly so
+    // production builds never ship source maps (3+ MB) alongside the Worker bundle.
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {

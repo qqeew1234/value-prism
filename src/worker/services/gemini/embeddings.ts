@@ -1,4 +1,6 @@
-import { validateModel, type GeminiClients } from './client';
+import { EMBEDDING_MODEL } from '@/shared/model-policy';
+import type { CacheStore } from '@/worker/lib/cache';
+import { validateModel, withModelCascade, type GeminiClients } from './client';
 
 export function cosineSimilarity(a: number[], b: number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0;
@@ -16,17 +18,31 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 
 /**
  * Tier 4: Generates dense semantic embeddings using gemini-embedding-2.
+ * Dedicated-model task (no cascade); quota/API failure degrades to the hash vector.
  */
-export async function embedText(text: string, clients: GeminiClients | null): Promise<number[]> {
-  const model = validateModel('gemini-embedding-2');
+export async function embedText(
+  text: string,
+  clients: GeminiClients | null,
+  cache?: CacheStore | null,
+): Promise<number[]> {
+  const model = validateModel(EMBEDDING_MODEL);
 
   if (clients) {
-    const res = await clients.v1.models.embedContent({
-      model,
-      contents: text,
-    });
-    const values = res.embeddings?.[0]?.values;
-    if (values && values.length > 0) return values;
+    try {
+      const { result: res } = await withModelCascade(
+        [model],
+        async (m) =>
+          clients.v1.models.embedContent({
+            model: m,
+            contents: text,
+          }),
+        { cache },
+      );
+      const values = res.embeddings?.[0]?.values;
+      if (values && values.length > 0) return values;
+    } catch {
+      // Quota exhausted or API failure: deterministic hash fallback below.
+    }
   }
 
   // Deterministic lightweight fallback vector (32 dims) for offline tests
