@@ -17,7 +17,7 @@ function isYunyunWidgetResourceError(msg: ConsoleMessage): boolean {
 }
 
 test.describe('Value Prism Global Terminal E2E', () => {
-  test('renders all 5 routes with zero console errors, TradingView v5 canvas & Gemini-disabled state', async ({ page }) => {
+  test('renders all 5 routes with zero console errors, TradingView v5 canvas & Gemini status badge', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error' && !isYunyunWidgetResourceError(msg)) consoleErrors.push(msg.text());
@@ -27,7 +27,18 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.goto('/');
     await expect(page.getByText('Value Prism', { exact: true })).toBeVisible();
     await expect(page.getByText('Global Developed Value Universe Map')).toBeVisible();
-    await expect(page.getByText('Gemini API: OFF')).toBeVisible();
+    // The OFF badge renders only when Gemini is disabled; deployed config now
+    // enables it (wrangler vars), while local .dev.vars may disable it for dev.
+    const geminiEnabled = await page.evaluate(async () => {
+      const res = await fetch('/api/auth/me');
+      const body = (await res.json()) as { geminiEnabled?: boolean };
+      return Boolean(body.geminiEnabled);
+    });
+    if (geminiEnabled) {
+      await expect(page.getByText('Gemini API: OFF')).toHaveCount(0);
+    } else {
+      await expect(page.getByText('Gemini API: OFF')).toBeVisible();
+    }
 
     // 2. Screener (/screener) + Currency Toggle + Watchlist
     await page.goto('/screener');
