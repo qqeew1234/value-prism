@@ -14,6 +14,12 @@ const child = spawn('npx', ['vite', ...extraArgs], {
   },
 });
 
-child.on('exit', (code) => {
-  process.exit(code ?? 0);
+child.on('error', (err) => {
+  console.error(`[dev:remote] Failed to start Vite: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});
+
+child.on('exit', (code, signal) => {
+  // A signal-terminated child (e.g. Ctrl+C forwarded by the shell) is not a success.
+  process.exit(signal ? 1 : (code ?? 0));
 });

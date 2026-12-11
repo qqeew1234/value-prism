@@ -28,8 +28,10 @@ export const SyncJobBodySchema = z.object({
 });
 
 export const IngestHoldingsBodySchema = z.object({
+  // partialRecord: payloads legitimately carry a subset of the 7 anchor ETFs.
+  // (Zod v4's z.record(enum, ...) would require every enum key to be present.)
   holdingsCsvByEtf: z
-    .record(
+    .partialRecord(
       z.enum(['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV']),
       z.string().min(20).max(6_000_000),
     )
@@ -112,6 +114,10 @@ export const WireParamsSchema = z.object({
   country: z.string().optional(),
   sentiment: z.enum(['positive', 'negative', 'mixed', 'neutral']).optional(),
   q: z.string().max(80).optional(),
+  // Bounds the (already date-ordered) payload as the news/filings tables grow
+  // with daily syncs; totals are returned alongside so clients can label the
+  // truncation honestly. Applied after filtering, per list.
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
 });
 
 

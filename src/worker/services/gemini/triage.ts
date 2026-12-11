@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import { buildAiProvenance } from '@/shared/compliance';
 import type { AiProvenance } from '@/shared/types';
 import { SIMPLE_MODEL } from '@/shared/model-policy';
@@ -46,7 +45,11 @@ export interface TriageInputItem {
   canonicalUrl: string;
 }
 
-const TRIAGE_JSON_SCHEMA = zodToJsonSchema(TriageOutputSchema, { target: 'jsonSchema7' });
+// Zod v4 native JSON Schema conversion (replaces zod-to-json-schema, whose
+// types target Zod v3). The flattened schema converts to the JSON-Schema
+// subset Gemini structured outputs accept; drop the `$schema` dialect
+// keyword, which Gemini's schema subset does not need.
+const { $schema: _triageSchemaDialect, ...TRIAGE_JSON_SCHEMA } = z.toJSONSchema(TriageOutputSchema);
 
 /**
  * Builds 50%-discounted Batch API JSONL lines for scheduled high-volume multilingual triage.

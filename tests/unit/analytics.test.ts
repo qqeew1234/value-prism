@@ -5,6 +5,7 @@ import {
   computePortfolioXRay,
   computeRange52W,
   computeSmaSeries,
+  medianOfPositive,
   normalizeBarsToPctReturn,
 } from '@/shared/analytics';
 import {
@@ -89,6 +90,16 @@ describe('Value Prism Shared Analytics Utilities', () => {
     const norm = normalizeBarsToPctReturn(bars);
     expect(norm).toHaveLength(bars.length);
     expect(norm[0].pctReturn).toBe(0);
+  });
+
+  it('computes sector medians over strictly-positive values only', () => {
+    expect(medianOfPositive([])).toBe(0);
+    expect(medianOfPositive([0, -3])).toBe(0);
+    expect(medianOfPositive([7])).toBe(7);
+    expect(medianOfPositive([9, 1, 5])).toBe(5); // odd count: middle value
+    expect(medianOfPositive([10, 2])).toBe(6); // even count: rounded mean of middles
+    expect(medianOfPositive([0, 4, -1, 8, 6])).toBe(6); // non-positive values excluded first
+    expect(medianOfPositive([1.1, 2.2])).toBe(1.65); // even-count 2dp rounding
   });
 
   it('computes 5-axis quantitative factor percentiles within [0, 100]', () => {

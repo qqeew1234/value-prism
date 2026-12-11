@@ -301,6 +301,7 @@ export function ValuePrismChart({
                     <button
                       key={m}
                       type="button"
+                      aria-pressed={chartMode === m}
                       onClick={() => setChartMode(m)}
                       className="px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer capitalize"
                       style={{
@@ -315,6 +316,7 @@ export function ValuePrismChart({
 
                 <button
                   type="button"
+                  aria-pressed={showSma20}
                   onClick={() => setShowSma20((v) => !v)}
                   className="px-2 py-0.5 rounded border text-[11px] font-mono-num font-semibold cursor-pointer"
                   style={{
@@ -327,6 +329,7 @@ export function ValuePrismChart({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={showSma50}
                   onClick={() => setShowSma50((v) => !v)}
                   className="px-2 py-0.5 rounded border text-[11px] font-mono-num font-semibold cursor-pointer"
                   style={{
@@ -370,6 +373,7 @@ export function ValuePrismChart({
               <button
                 key={r}
                 type="button"
+                aria-pressed={range === r}
                 onClick={() => onRangeChange(r)}
                 className="px-2.5 py-1 rounded-md text-xs font-mono-num font-semibold cursor-pointer transition-colors"
                 style={{

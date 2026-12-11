@@ -190,6 +190,14 @@ test.describe('Value Prism Global Terminal E2E', () => {
     );
     await expect(page).toHaveTitle(/Value Prism — Anchor ETFs/);
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /IWVL anchor ETF holdings/);
+    // Social cards must follow the route, not the static home-page shell tags.
+    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute(
+      'content',
+      'https://valueprism.yunyun.page/etfs/IWVL',
+    );
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', /Value Prism — Anchor ETFs/);
+    await expect(page.locator('meta[property="og:description"]')).toHaveAttribute('content', /IWVL anchor ETF/);
+    await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute('content', /Value Prism — Anchor ETFs/);
 
     await page.goto('/this-route-does-not-exist');
     await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();

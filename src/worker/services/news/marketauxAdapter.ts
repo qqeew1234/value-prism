@@ -51,6 +51,8 @@ export interface MarketauxFetchOptions {
   maxRequests?: number;
   /** Window for `published_after`; defaults to the last 48h (matches cluster window). */
   publishedAfter?: Date;
+  /** Injectable sleeper for inter-request spacing / 429 backoff (tests pass a no-op). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export async function readMarketauxDailyUsage(cache?: CacheStore | null): Promise<number> {
@@ -124,7 +126,9 @@ export async function fetchMarketauxNews(
   }
 
   const collected = new Map<string, MarketauxSanitizedItem>();
-  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep =
+    options.sleep ??
+    ((ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)));
   let requestsThisRun = 0;
   let coveredChunks = 0;
   let stopped = false;

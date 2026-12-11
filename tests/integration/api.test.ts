@@ -129,6 +129,24 @@ describe('Value Prism Hono Edge API Integration', () => {
     const wireBody = (await wireRes.json()) as { filings: Array<{ regime: string }> };
     expect(wireBody.filings.length).toBeGreaterThan(0);
     expect(wireBody.filings.every((f) => f.regime === 'JP_EDINET')).toBe(true);
+
+    // Bounded payload: limit truncates each list, totals report the full filtered counts.
+    const limitedRes = await app.request('/api/wire?limit=1');
+    expect(limitedRes.status).toBe(200);
+    const limitedBody = (await limitedRes.json()) as {
+      news: unknown[];
+      filings: unknown[];
+      newsTotal: number;
+      filingsTotal: number;
+    };
+    expect(limitedBody.news.length).toBeLessThanOrEqual(1);
+    expect(limitedBody.filings.length).toBeLessThanOrEqual(1);
+    expect(limitedBody.newsTotal).toBeGreaterThanOrEqual(limitedBody.news.length);
+    expect(limitedBody.filingsTotal).toBeGreaterThanOrEqual(limitedBody.filings.length);
+    expect(limitedBody.newsTotal).toBeGreaterThan(1);
+
+    const badLimitRes = await app.request('/api/wire?limit=0');
+    expect(badLimitRes.status).toBe(400);
   });
 
   it('interactive Copilot and forensic-audit endpoints are removed (404), watchlist still works', async () => {
@@ -260,6 +278,20 @@ describe('Value Prism Hono Edge API Integration', () => {
       sources: Array<{ id: string; status: string }>;
     };
     expect(body.sources.find((s) => s.id === 'storage_d1')?.status).toBe('error');
+  });
+
+  it('GET /api/sync/status degrades gracefully when the KV sync:latest entry is corrupt JSON', async () => {
+    const corruptKv = {
+      get: async () => '{corrupt-json',
+      put: async () => {},
+      delete: async () => {},
+      list: async () => ({ keys: [], list_complete: true, cacheStatus: null }),
+    } as unknown as NonNullable<Env['VALUE_PRISM_KV']>;
+    const res = await app.request('/api/sync/status', undefined, { VALUE_PRISM_KV: corruptKv } as Env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { latestRun: unknown; recentRuns: unknown[] };
+    // Falls back to recorded runs (or null) instead of a 500 from JSON.parse.
+    expect(body.latestRun).toEqual(body.recentRuns[0] ?? null);
   });
 });
 

@@ -92,6 +92,27 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(bootstrap).toContain('scope TEXT NOT NULL UNIQUE');
   });
 
+  it('keeps bootstrap DDL in parity with every migration CREATE TABLE/INDEX', () => {
+    // bootstrap.ts re-declares the schema for databases created without running
+    // migrations; any drift (historically: daily_briefings, forensic_audits,
+    // several indexes) silently changes production behavior depending on which
+    // path created the DB. Require every named migration object to appear in
+    // the bootstrap source.
+    const migrationsDir = path.resolve(process.cwd(), 'migrations');
+    const bootstrap = fs.readFileSync(path.resolve(srcRoot, 'worker/db/bootstrap.ts'), 'utf8');
+    const objectNames = new Set<string>();
+    for (const file of fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'))) {
+      const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      for (const match of sql.matchAll(/CREATE (?:UNIQUE )?(?:TABLE|INDEX|VIRTUAL TABLE) (?:IF NOT EXISTS )?(\w+)/gi)) {
+        objectNames.add(match[1]);
+      }
+    }
+    expect(objectNames.size).toBeGreaterThan(15);
+    for (const name of objectNames) {
+      expect(bootstrap, `bootstrap.ts is missing migration object ${name}`).toContain(name);
+    }
+  });
+
   it('ensures EU DSM Art. 15 DDL has no full article body column in news_source_articles', () => {
     const ddl = fs.readFileSync(path.resolve(process.cwd(), 'migrations/0001_init.sql'), 'utf8');
     const match = ddl.match(/CREATE TABLE IF NOT EXISTS news_source_articles\s*\(([\s\S]*?)\);/i);

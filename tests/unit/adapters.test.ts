@@ -23,7 +23,16 @@ import {
   fetchMarketauxNews,
   marketauxDailyCounterKey,
   MARKETAUX_DAILY_REQUEST_CAP,
+  MARKETAUX_INTER_REQUEST_DELAY_MS,
+  MARKETAUX_RATE_LIMIT_RETRY_DELAY_MS,
 } from '@/worker/services/news/marketauxAdapter';
+
+/** No-op sleeper: keeps pacing/backoff assertions instant (records requested delays). */
+function recordingSleeper(record: number[]): (ms: number) => Promise<void> {
+  return async (ms: number) => {
+    record.push(ms);
+  };
+}
 import {
   detectForm4ClusterBuying,
   extractXbrlTimeSeriesByEndDate,
@@ -218,13 +227,17 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
       );
     });
 
+    const sleeps: number[] = [];
     const items = await fetchMarketauxNews(
       'test-key',
       ['SHEL', 'MU', 'JPM', 'TTE', '7203', '8306', 'SAP'],
       fetchMock as unknown as typeof fetch,
+      { sleep: recordingSleeper(sleeps) },
     );
     // 7 symbols / 3 per request = 3 requests, each capped at 3 articles.
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    // Inter-request spacing applies between chunks (2 gaps for 3 chunks).
+    expect(sleeps).toEqual([MARKETAUX_INTER_REQUEST_DELAY_MS, MARKETAUX_INTER_REQUEST_DELAY_MS]);
     expect(items).toHaveLength(3);
     for (const url of seenUrls) {
       const params = new URL(url).searchParams;
@@ -263,7 +276,7 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
       'test-key',
       ['SHEL', 'MU', 'JPM', 'TTE', '7203', '8306'],
       fetchMock as unknown as typeof fetch,
-      { cache },
+      { cache, sleep: recordingSleeper([]) },
     );
     // Only 1 of the 25 daily requests remained: a single chunk is fetched.
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -295,8 +308,13 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
         ),
       );
 
-    const items = await fetchMarketauxNews('test-key', ['SHEL'], fetchMock as unknown as typeof fetch);
+    const sleeps: number[] = [];
+    const items = await fetchMarketauxNews('test-key', ['SHEL'], fetchMock as unknown as typeof fetch, {
+      sleep: recordingSleeper(sleeps),
+    });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Backoff waited exactly the rate-limit retry delay before the single retry.
+    expect(sleeps).toEqual([MARKETAUX_RATE_LIMIT_RETRY_DELAY_MS]);
     expect(items).toHaveLength(1);
     expect(items[0].externalId).toBe('u-retry');
   });

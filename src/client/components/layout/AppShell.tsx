@@ -111,6 +111,25 @@ export function AppShell({ children }: { children: ReactNode }) {
       document.head.appendChild(metaDescription);
     }
     metaDescription.content = description;
+
+    // Keep social/SEO cards in sync with the route too — the static shell's
+    // og:* tags describe the home page, so without this every shared link
+    // (e.g. /etfs/IWVL) unfurls as the generic landing page.
+    const pageTitle = document.title;
+    const upsertMeta = (selector: string, attr: string, key: string, content: string) => {
+      let el = document.querySelector<HTMLMetaElement>(selector);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.content = content;
+    };
+    upsertMeta('meta[property="og:title"]', 'property', 'og:title', pageTitle);
+    upsertMeta('meta[property="og:description"]', 'property', 'og:description', description);
+    upsertMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    upsertMeta('meta[name="twitter:title"]', 'name', 'twitter:title', pageTitle);
+    upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description);
   }, [location.pathname, t]);
 
   const { data: ribbonData } = useApiResource<{

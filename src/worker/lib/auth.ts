@@ -117,6 +117,27 @@ export async function verifySessionToken(
   }
 }
 
+/**
+ * Deterministic, collision-resistant user id derived from the normalized
+ * email: `usr-<first 32 hex chars of SHA-256(email)>`.
+ *
+ * Replaces the previous `usr-${tier}-${email-with-non-alphanumerics-stripped[:16]}`
+ * scheme, which (a) collided for distinct emails sharing a 16-char alnum prefix
+ * (e.g. alexandre.1@gmail.com vs alexandre.2@gmail.com both became
+ * `alexandre1gmailc`, letting one user's session act on the other's watchlist)
+ * and (b) embedded the tier, so a free→pro upgrade silently forked the account
+ * and orphaned its watchlist. Tier is intentionally NOT part of the id.
+ *
+ * Note: ids issued under the old scheme are not migrated; affected demo
+ * accounts simply get a fresh row (and fresh watchlist) on next sign-in.
+ */
+export async function deriveUserId(email: string): Promise<string> {
+  const normalized = email.trim().toLowerCase();
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `usr-${hex.slice(0, 32)}`;
+}
+
 export function extractSessionCookie(cookieHeader: string | undefined): string | undefined {
   if (!cookieHeader) return undefined;
   const parts = cookieHeader.split(';');

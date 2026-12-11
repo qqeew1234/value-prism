@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { zodToJsonSchema } from 'zod-to-json-schema';
 import { buildAiProvenance } from '@/shared/compliance';
 import { ADVANCED_MODEL_CHAIN, SIMPLE_MODEL } from '@/shared/model-policy';
 import type { Security, ValueTrapReport } from '@/shared/types';
@@ -22,7 +21,8 @@ export const ValueTrapOutputSchema = z.object({
   ),
 });
 
-const VALUE_TRAP_JSON_SCHEMA = zodToJsonSchema(ValueTrapOutputSchema, { target: 'jsonSchema7' });
+// Zod v4 native JSON Schema conversion (see triage.ts for rationale).
+const { $schema: _valueTrapSchemaDialect, ...VALUE_TRAP_JSON_SCHEMA } = z.toJSONSchema(ValueTrapOutputSchema);
 
 /**
  * Tier 2: Value Thesis vs. Value Trap Diagnostic Analyst.

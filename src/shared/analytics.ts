@@ -418,6 +418,19 @@ export function computeEtfBenchmarkBars(
   return points;
 }
 
+/**
+ * Median of the strictly-positive values (valuation ratios/yields are only
+ * meaningful above zero); 0 when no positive values exist. Even-count results
+ * are rounded to 2dp, matching the sector-median semantics previously inlined
+ * in the stock-detail API handler.
+ */
+export function medianOfPositive(nums: number[]): number {
+  const valid = nums.filter((n) => n > 0).sort((a, b) => a - b);
+  if (valid.length === 0) return 0;
+  const mid = Math.floor(valid.length / 2);
+  return valid.length % 2 === 0 ? Number(((valid[mid - 1] + valid[mid]) / 2).toFixed(2)) : valid[mid];
+}
+
 function percentileRank(value: number, values: number[], higherIsBetter: boolean): number {
   const valid = values.filter((v) => Number.isFinite(v));
   if (valid.length <= 1) return 50;

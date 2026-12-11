@@ -412,6 +412,7 @@ export function ScreenerPage() {
               <button
                 key={ccy}
                 type="button"
+                aria-pressed={currency === ccy}
                 onClick={() => setCurrency(ccy)}
                 className="px-3 py-1.5 rounded-md font-semibold cursor-pointer"
                 style={{
@@ -426,6 +427,7 @@ export function ScreenerPage() {
 
           <button
             type="button"
+            aria-pressed={watchlistOnly}
             onClick={() => setWatchlistOnly((w) => !w)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer"
             style={{

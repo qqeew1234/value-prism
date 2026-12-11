@@ -153,10 +153,13 @@ async function main() {
     headers['x-sync-token'] = syncToken;
   }
 
+  // Bound the POST so a hung Worker connection fails the job fast instead of
+  // burning the whole Actions timeout (the holdings pipeline itself is <60s).
   const res = await fetch(`${workerUrl}/api/jobs/ingest-holdings`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ holdingsCsvByEtf, updateExistingOnly }),
+    signal: AbortSignal.timeout(180_000),
   });
 
   const text = await res.text();

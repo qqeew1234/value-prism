@@ -3,6 +3,7 @@ import {
   computeFactorPercentiles,
   computePairwiseEtfOverlap,
   computePortfolioXRay,
+  medianOfPositive,
 } from '@/shared/analytics';
 import { getAllExchangeSessionStatuses } from '@/shared/timezone';
 import { PUBLISHER_EXCLUSION_DISCLAIMER, UNIVERSE_ATTRIBUTION_NOTICE } from '@/shared/compliance';
@@ -12,6 +13,7 @@ import { ValuePrismRepository } from './db/repository';
 import { createCacheStore, InMemoryCacheStore } from './lib/cache';
 import { logStructured } from './lib/logger';
 import {
+  deriveUserId,
   isProductionEnvironment,
   ProductionSecretError,
   resolveSessionSecret,
@@ -474,7 +476,7 @@ export function createApp() {
     const tierResolution = resolveRequestedTier(c.env, parsed.data.tier, parsed.data.email);
     const tier = tierResolution.tier;
     const email = parsed.data.email.toLowerCase();
-    const userId = `usr-${tier}-${email.replace(/[^a-z0-9]/g, '').slice(0, 16)}`;
+    const userId = await deriveUserId(email);
     const repo = new ValuePrismRepository(c.env?.DB);
     await repo.upsertUser({
       id: userId,
@@ -629,19 +631,12 @@ export function createApp() {
       };
     });
 
-    const median = (nums: number[]) => {
-      const valid = nums.filter((n) => n > 0).sort((a, b) => a - b);
-      if (valid.length === 0) return 0;
-      const mid = Math.floor(valid.length / 2);
-      return valid.length % 2 === 0 ? Number(((valid[mid - 1] + valid[mid]) / 2).toFixed(2)) : valid[mid];
-    };
-
     const sectorMedians = {
-      fwdPe: median(sectorPeers.map((p) => p.fwdPe)),
-      pbRatio: median(sectorPeers.map((p) => p.pbRatio)),
-      evToCfo: median(sectorPeers.map((p) => p.evToCfo)),
-      fcfYieldPct: median(sectorPeers.map((p) => p.fcfYieldPct)),
-      shareholderYieldPct: median(sectorPeers.map((p) => p.shareholderYieldPct)),
+      fwdPe: medianOfPositive(sectorPeers.map((p) => p.fwdPe)),
+      pbRatio: medianOfPositive(sectorPeers.map((p) => p.pbRatio)),
+      evToCfo: medianOfPositive(sectorPeers.map((p) => p.evToCfo)),
+      fcfYieldPct: medianOfPositive(sectorPeers.map((p) => p.fcfYieldPct)),
+      shareholderYieldPct: medianOfPositive(sectorPeers.map((p) => p.shareholderYieldPct)),
     };
 
     const factorPercentiles = computeFactorPercentiles(security, securities, allUniverse);
@@ -710,7 +705,12 @@ export function createApp() {
       return true;
     });
 
-    return c.json({ news, filings });
+    return c.json({
+      news: news.slice(0, p.limit),
+      filings: filings.slice(0, p.limit),
+      newsTotal: news.length,
+      filingsTotal: filings.length,
+    });
   });
 
   app.get('/api/sync/status', async (c) => {
@@ -718,7 +718,16 @@ export function createApp() {
     const cache = createCacheStore(c.env?.VALUE_PRISM_KV);
     const recentRuns = await repo.getRecentSyncRuns(8);
     const latestCachedRaw = await cache.get('sync:latest');
-    const latestCached = latestCachedRaw ? JSON.parse(latestCachedRaw) : null;
+    // A corrupt/legacy KV entry must degrade to "no cached run" (mirrors the
+    // /api/sync/health handler), never throw a 500 for a status page.
+    let latestCached: unknown = null;
+    if (latestCachedRaw) {
+      try {
+        latestCached = JSON.parse(latestCachedRaw);
+      } catch {
+        latestCached = null;
+      }
+    }
     const provider = createMarketDataProvider(c.env ?? {}, cache);
     const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
     const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
@@ -887,16 +896,12 @@ export function createApp() {
 
 const app = createApp();
 
+// NOTE: no `scheduled` (cron) handler is exported. wrangler.jsonc declares no
+// cron triggers — the daily pipeline runs from GitHub Actions
+// (sync-daily.yml / sync-ishares-csv.yml POST the /api/jobs/* endpoints),
+// which avoids Worker free-tier subrequest/CPU limits. A dead scheduled()
+// here previously invited configuring a Worker cron later and double-running
+// metered provider syncs (Twelve Data credits, Gemini RPD, Marketaux budget).
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(
-      runDailyUniverseSync({
-        env,
-        triggerSource: 'cron',
-        enableLiveEtfCsvFetch: env.ENABLE_LIVE_ETF_CSV === 'true',
-        updateExistingOnly: true,
-      }),
-    );
-  },
 };

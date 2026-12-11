@@ -7,7 +7,12 @@
   "vars": {
     "GEMINI_ENABLED": "true",
     "ENABLE_LIVE_ETF_CSV": "false",
-    "ENVIRONMENT": "development"
+    // Fail-closed default: deployed edges run as production unless a local
+    // `.dev.vars` (which overrides `vars`) explicitly sets development. This
+    // keeps Secure cookies, the SESSION_SECRET guard, sync-token enforcement,
+    // and the strict production CSP active on every deploy path — including
+    // a bare `wrangler deploy` — instead of depending on `--var` overrides.
+    "ENVIRONMENT": "production"
   },
   "assets": {
     "directory": "./dist/client",

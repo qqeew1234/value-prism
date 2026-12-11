@@ -1,0 +1,30 @@
+version: 2
+updates:
+  # npm dependencies (production + dev): weekly patch/minor PRs, grouped so
+  # routine bumps land as one reviewable PR instead of per-package noise.
+  # Major-version bumps still arrive as individual PRs for deliberate review
+  # (e.g. zod / vitest majors have previously required manual migration).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      production-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]
+
+  # GitHub Actions: keep checkout/setup-node/upload-artifact current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(ci)"
+    labels: ["dependencies", "ci"]

@@ -107,6 +107,28 @@ const INIT_STATEMENTS: string[] = [
     user_id TEXT NOT NULL, security_id TEXT NOT NULL, share_class_figi TEXT NOT NULL,
     created_at TEXT NOT NULL, PRIMARY KEY (user_id, security_id)
   )`,
+  `CREATE TABLE IF NOT EXISTS forensic_audits (
+    id TEXT PRIMARY KEY, security_id TEXT NOT NULL, model_id TEXT NOT NULL,
+    thesis_status TEXT NOT NULL, report_json TEXT NOT NULL, ai_provenance_json TEXT NOT NULL,
+    generated_at TEXT NOT NULL
+  )`,
+  // Indexes mirroring migrations/0001–0005 exactly. The static audit test
+  // (tests/unit/static-audit.test.ts) asserts every migration CREATE TABLE /
+  // INDEX name also appears here, so bootstrap-created and migration-created
+  // databases can never silently drift apart again.
+  `CREATE INDEX IF NOT EXISTS idx_securities_country ON securities(country_code)`,
+  `CREATE INDEX IF NOT EXISTS idx_securities_sector ON securities(gics_sector)`,
+  `CREATE INDEX IF NOT EXISTS idx_listings_security ON exchange_listings(security_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_holdings_etf ON etf_holding_snapshots(etf_ticker)`,
+  `CREATE INDEX IF NOT EXISTS idx_holdings_security ON etf_holding_snapshots(security_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_news_security ON news_event_clusters(primary_security_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_news_catalyst ON news_event_clusters(catalyst_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_filings_security ON regulatory_filings(security_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_filings_regime ON regulatory_filings(regime)`,
+  `CREATE INDEX IF NOT EXISTS idx_sync_runs_started ON sync_runs(started_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_watchlist_user ON watchlist_items(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_forensic_security ON forensic_audits(security_id, generated_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_briefings_scope ON daily_briefings(scope)`,
 ];
 
 export async function rebuildFtsSearchIndex(db: D1Database): Promise<number> {
