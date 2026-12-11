@@ -1,0 +1,34 @@
+import { Check, Copy } from 'lucide-react';
+import { useI18n } from '@/client/lib/i18n';
+
+interface CompareHeaderProps {
+  copied: boolean;
+  onCopyShareUrl: () => void;
+}
+
+export function CompareHeader({ copied, onCopyShareUrl }: CompareHeaderProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+          {t('compare.title')}
+        </h1>
+        <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+          {t('compare.subtitle')}
+        </p>
+      </div>
+
+      <button
+        type="button"
+        onClick={onCopyShareUrl}
+        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-secondary)' }}
+      >
+        {copied ? <Check className="w-3.5 h-3.5" style={{ color: 'var(--positive)' }} /> : <Copy className="w-3.5 h-3.5" />}
+        {copied ? t('compare.copied') : t('compare.copyLink')}
+      </button>
+    </div>
+  );
+}

@@ -11,7 +11,9 @@ const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default:
 const ScreenerPage = lazy(() =>
   import('./features/screener/ScreenerPage').then((m) => ({ default: m.ScreenerPage })),
 );
-const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
+const ComparePage = lazy(() =>
+  import('./features/compare/ComparePage').then((m) => ({ default: m.ComparePage })),
+);
 const StockWorkbenchPage = lazy(() =>
   import('./features/stock-workbench/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
 );
