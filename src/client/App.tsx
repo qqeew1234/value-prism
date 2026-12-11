@@ -21,7 +21,7 @@ const EtfsPage = lazy(() => import('./pages/EtfsPage').then((m) => ({ default: m
 const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })));
 const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
 const SyncStatusPage = lazy(() =>
-  import('./pages/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage })),
+  import('./features/sync/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage })),
 );
 
 function RouteFallback() {
