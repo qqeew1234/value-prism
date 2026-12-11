@@ -1,0 +1,222 @@
+import { Link } from 'react-router-dom';
+import { Award, GitCompareArrows, Layers, Star } from 'lucide-react';
+import { useI18n } from '@/client/lib/i18n';
+import { MarketDelayBadge } from '@/client/components/compliance/MarketDelayBadge';
+import { formatCurrencyValue, formatPct, normalizeLondonPence } from '@/shared/currency';
+import type { EtfHoldingSnapshot, ExchangeListing, Range52W, Security } from '@/shared/types';
+
+interface StockHeaderProps {
+  security: Security;
+  listings: ExchangeListing[];
+  etfHoldings: EtfHoldingSnapshot[];
+  activeListing: ExchangeListing;
+  range52w: Range52W | null;
+  watchlisted: boolean;
+  onToggleWatchlist: (figi: string) => void;
+  onSelectListing: (listingId: string) => void;
+}
+
+export function StockHeader({
+  security,
+  listings,
+  etfHoldings,
+  activeListing,
+  range52w,
+  watchlisted,
+  onToggleWatchlist,
+  onSelectListing,
+}: StockHeaderProps) {
+  const { t } = useI18n();
+  const gbpNorm = normalizeLondonPence(activeListing.lastPrice, activeListing.currency);
+  const pos = activeListing.dayChangePct >= 0;
+
+  return (
+    <section
+      className="rounded-xl border p-5 space-y-4"
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 mb-1.5">
+            <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded" style={{ background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' }}>
+              {security.shareClassFigi}
+            </span>
+            <span className="text-xs font-semibold px-2 py-0.5 rounded" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
+              {security.countryCode} · {security.gicsSector}
+            </span>
+            {security.etfOverlapCount >= 3 && (
+              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full" style={{ background: 'var(--positive-soft)', color: 'var(--positive-ink)' }}>
+                <Award className="w-3.5 h-3.5" aria-hidden="true" />
+                Consensus Global Value ({security.etfOverlapCount}/7 ETFs)
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+              {security.name}
+            </h1>
+            <button
+              type="button"
+              onClick={() => void onToggleWatchlist(security.shareClassFigi)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer"
+              style={{
+                background: watchlisted ? 'var(--warning-soft)' : 'var(--bg-surface-subtle)',
+                borderColor: watchlisted ? 'var(--warning)' : 'var(--border-subtle)',
+                color: watchlisted ? 'var(--warning-ink)' : 'var(--ink-secondary)',
+              }}
+            >
+              <Star className="w-3.5 h-3.5" fill={watchlisted ? 'currentColor' : 'none'} aria-hidden="true" />
+              {watchlisted ? 'Watched' : 'Watch'}
+            </button>
+            <Link
+              to={`/compare?figis=${encodeURIComponent(security.shareClassFigi)}`}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold hover:opacity-85"
+              style={{
+                background: 'var(--accent-blue-soft)',
+                borderColor: 'var(--accent-blue-border)',
+                color: 'var(--accent-blue)',
+              }}
+            >
+              <GitCompareArrows className="w-3.5 h-3.5" aria-hidden="true" />
+              {t('stock.compareBtn')}
+            </Link>
+          </div>
+          <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
+            ISIN <span className="font-mono-num">{security.isin}</span> · {security.gicsIndustry} · Market Cap{' '}
+            <span className="font-mono-num font-semibold">${security.marketCapUsdBillions.toFixed(1)}B</span>
+          </p>
+        </div>
+
+        <div className="text-right">
+          <div className="font-mono-num text-3xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+            {formatCurrencyValue(activeListing.lastPrice, activeListing.currency)}
+          </div>
+          <div className="flex items-center justify-end gap-2 mt-1">
+            <span
+              className="font-mono-num text-sm font-bold"
+              style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}
+            >
+              {formatPct(activeListing.dayChangePct)}
+            </span>
+            {gbpNorm.wasPence && (
+              <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
+                (£{gbpNorm.price.toFixed(2)} GBP normalized)
+              </span>
+            )}
+          </div>
+          <div className="mt-2">
+            <MarketDelayBadge
+              delayType={activeListing.delayType}
+              ianaTimezone={activeListing.ianaTimezone}
+              mic={activeListing.mic}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Multi-Exchange Listing Switcher + ETF Membership Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold mr-1" style={{ color: 'var(--ink-muted)' }}>
+            Venues:
+          </span>
+          {listings.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => onSelectListing(l.id)}
+              className="px-2.5 py-1 rounded-md border text-xs font-mono-num font-semibold cursor-pointer"
+              style={{
+                background: l.id === activeListing.id ? 'var(--accent-blue-soft)' : 'var(--bg-surface-subtle)',
+                borderColor: l.id === activeListing.id ? 'var(--accent-blue-border)' : 'var(--border-subtle)',
+                color: l.id === activeListing.id ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+              }}
+            >
+              {l.localTicker} ({l.mic} · {l.currency}){l.isPrimary ? ' ★' : ''}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {etfHoldings.map((h) => (
+            <Link
+              key={h.id}
+              to={`/etfs/${h.etfTicker}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono-num border hover:opacity-80"
+              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
+            >
+              <Layers className="w-3 h-3" aria-hidden="true" />
+              {h.etfTicker} {h.weightPct.toFixed(2)}%
+            </Link>
+          ))}
+        </div>
+      </div>
+      {/* 52W (1Y) Trading Range + Shareholder Yield Breakdown */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+        {range52w && range52w.high > 0 && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+                {t('stock.range52w')}
+              </span>
+              <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                {formatCurrencyValue(range52w.low, activeListing.currency)} — {formatCurrencyValue(range52w.high, activeListing.currency)}
+              </span>
+            </div>
+            <div className="relative h-2 rounded-full" style={{ background: 'var(--bg-surface-subtle)' }}>
+              <div
+                className="h-full rounded-full"
+                style={{ width: `${range52w.positionPct}%`, background: 'var(--accent-blue)' }}
+              />
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2"
+                style={{
+                  left: `${range52w.positionPct}%`,
+                  background: 'var(--bg-surface)',
+                  borderColor: 'var(--accent-blue)',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+              {t('stock.yieldBreakdown')}
+            </span>
+            <span className="font-mono-num font-bold" style={{ color: 'var(--positive)' }}>
+              {security.shareholderYieldPct.toFixed(2)}%
+            </span>
+          </div>
+          <div className="h-2 rounded-full overflow-hidden flex" style={{ background: 'var(--bg-surface-subtle)' }}>
+            {security.shareholderYieldPct > 0 && (
+              <>
+                <div
+                  className="h-full"
+                  style={{
+                    width: `${(security.dividendYieldPct / security.shareholderYieldPct) * 100}%`,
+                    background: 'var(--accent-blue)',
+                  }}
+                  title={`Dividend Yield: ${security.dividendYieldPct.toFixed(2)}%`}
+                />
+                <div
+                  className="h-full"
+                  style={{
+                    width: `${(security.buybackYieldPct / security.shareholderYieldPct) * 100}%`,
+                    background: 'var(--positive)',
+                  }}
+                  title={`Buyback Yield: ${security.buybackYieldPct.toFixed(2)}%`}
+                />
+              </>
+            )}
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+            <span>Dividend {security.dividendYieldPct.toFixed(2)}%</span>
+            <span>Buyback {security.buybackYieldPct.toFixed(2)}%</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

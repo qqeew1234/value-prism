@@ -1,0 +1,113 @@
+import { useI18n } from '@/client/lib/i18n';
+import type { FactorPercentileProfile, Security } from '@/shared/types';
+
+interface FactorRadarCardProps {
+  security: Security;
+  factorPercentiles?: FactorPercentileProfile;
+}
+
+export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCardProps) {
+  const { t } = useI18n();
+
+  if (!factorPercentiles) return null;
+
+  const axes = [
+    { label: 'Val', val: factorPercentiles.value },
+    { label: 'FCF', val: factorPercentiles.cashFlow },
+    { label: 'Qual', val: factorPercentiles.quality },
+    { label: 'Yield', val: factorPercentiles.shareholderReturn },
+    { label: 'ETF', val: factorPercentiles.etfConsensus },
+  ];
+  const cx = 90;
+  const cy = 90;
+  const rMax = 64;
+  const toPoint = (idx: number, pct: number) => {
+    const angle = (Math.PI * 2 * idx) / axes.length - Math.PI / 2;
+    const r = (pct / 100) * rMax;
+    return `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`;
+  };
+  const polygon = axes.map((a, i) => toPoint(i, a.val)).join(' ');
+
+  return (
+    <section
+      className="rounded-xl border p-5"
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
+          {t('stock.factorRadar')}
+        </h2>
+        <span className="text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+          Percentile vs {factorPercentiles.scope === 'sector' ? security.gicsSector : 'Developed Universe'} (n={factorPercentiles.sampleSize}) · Impersonal Quantitative Metric
+        </span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+        <div className="md:col-span-4 flex justify-center">
+          <svg width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="5-axis factor percentile radar">
+            {[25, 50, 75, 100].map((ring) => (
+              <polygon
+                key={ring}
+                points={axes.map((_, i) => toPoint(i, ring)).join(' ')}
+                fill="none"
+                stroke="var(--border-default)"
+                strokeWidth="1"
+              />
+            ))}
+            <polygon
+              points={polygon}
+              fill="var(--accent-blue-soft)"
+              stroke="var(--accent-blue)"
+              strokeWidth="2"
+            />
+            {axes.map((a, i) => {
+              const angle = (Math.PI * 2 * i) / axes.length - Math.PI / 2;
+              const lx = cx + (rMax + 16) * Math.cos(angle);
+              const ly = cy + (rMax + 16) * Math.sin(angle);
+              return (
+                <text
+                  key={a.label}
+                  x={lx}
+                  y={ly}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize="10"
+                  fontWeight="700"
+                  fill="var(--ink-secondary)"
+                >
+                  {a.label}
+                </text>
+              );
+            })}
+          </svg>
+        </div>
+        <div className="md:col-span-8 space-y-2.5">
+          {[
+            { label: 'Valuation (Fwd P/E · P/B)', val: factorPercentiles.value },
+            { label: 'Cash Flow (FCF Yield · EV/CFO)', val: factorPercentiles.cashFlow },
+            { label: 'Accounting Quality (Piotroski F-Score)', val: factorPercentiles.quality },
+            { label: 'Shareholder Return (Div + Buyback)', val: factorPercentiles.shareholderReturn },
+            { label: '7-ETF Consensus Overlap', val: factorPercentiles.etfConsensus },
+          ].map((axis) => (
+            <div key={axis.label} className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span style={{ color: 'var(--ink-secondary)' }}>{axis.label}</span>
+                <span className="font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
+                  P{axis.val}
+                </span>
+              </div>
+              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--bg-surface-subtle)' }}>
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${axis.val}%`,
+                    background: axis.val >= 70 ? 'var(--positive)' : axis.val >= 40 ? 'var(--accent-blue)' : 'var(--warning)',
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
