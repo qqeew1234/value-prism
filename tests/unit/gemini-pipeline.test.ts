@@ -8,8 +8,10 @@ import {
   classifyGeminiError,
   createGeminiClients,
   GeminiQuotaExhaustedError,
+  GeminiRateLimitedError,
   getGeminiMode,
   isGeminiEnabled,
+  modelPacingIntervalMs,
   modelUsageKey,
   pacificDateKey,
   withModelCascade,
@@ -174,6 +176,7 @@ describe('Google Gemini pipeline with free-tier cascade routing', () => {
 
   it('backs off exponentially on rate/burst 429s before succeeding on the same model', async () => {
     const delays: number[] = [];
+    const cache = new InMemoryCacheStore();
     let attempts = 0;
     const { result, modelUsed } = await withModelCascade(
       ['gemini-4-hydrogen'],
@@ -182,14 +185,46 @@ describe('Google Gemini pipeline with free-tier cascade routing', () => {
         if (attempts < 3) throw rateError();
         return 'ok';
       },
-      { cache: new InMemoryCacheStore(), sleep: async (ms) => { delays.push(ms); }, baseBackoffMs: 1000 },
+      { cache, sleep: async (ms) => { delays.push(ms); }, baseBackoffMs: 1000 },
     );
     expect(result).toBe('ok');
     expect(modelUsed).toBe('gemini-4-hydrogen');
     expect(attempts).toBe(3);
-    expect(delays).toHaveLength(2);
+    // Backoff sleeps interleaved with pacing sleeps (~13.2s) before retries.
+    expect(delays).toHaveLength(4);
     expect(delays[0]).toBeGreaterThanOrEqual(1000);
-    expect(delays[1]).toBeGreaterThanOrEqual(2000);
+    expect(delays[1]).toBeGreaterThanOrEqual(12000);
+    // Every attempt counts against the daily quota, not only successes.
+    expect(await cache.get(modelUsageKey('gemini-4-hydrogen'))).toBe('3');
+  });
+
+  it('does not cascade on persistent per-minute rate limits (only daily quota descends)', async () => {
+    const calls: string[] = [];
+    await expect(
+      withModelCascade(
+        ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+        async (model) => {
+          calls.push(model);
+          throw rateError();
+        },
+        { cache: new InMemoryCacheStore(), sleep: async () => {}, rateRetries: 1 },
+      ),
+    ).rejects.toBeInstanceOf(GeminiRateLimitedError);
+    expect(calls).toEqual(['gemini-4-hydrogen', 'gemini-4-hydrogen']);
+  });
+
+  it('paces consecutive attempts for the same model by at least the RPM-derived interval', async () => {
+    const cache = new InMemoryCacheStore();
+    const delays: number[] = [];
+    const options = { cache, sleep: async (ms: number) => { delays.push(ms); } };
+
+    await withModelCascade(['gemini-4-hydrogen'], async () => 'a', options);
+    await withModelCascade(['gemini-4-hydrogen'], async () => 'b', options);
+
+    expect(delays).toHaveLength(1);
+    expect(delays[0]).toBeGreaterThanOrEqual(12000);
+    expect(delays[0]).toBeLessThanOrEqual(modelPacingIntervalMs('gemini-4-hydrogen'));
+    expect(await cache.get(modelUsageKey('gemini-4-hydrogen'))).toBe('2');
   });
 
   it('throws GeminiQuotaExhaustedError when every chain model is spent', async () => {

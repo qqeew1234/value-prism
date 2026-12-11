@@ -23,7 +23,11 @@ import {
   isExchangePlanRestricted,
   readMarketDataQuota,
 } from '@/worker/services/market-data';
-import { fetchMarketauxNews, type MarketauxSanitizedItem } from '@/worker/services/news/marketauxAdapter';
+import {
+  fetchMarketauxNews,
+  MARKETAUX_RUN_REQUEST_BUDGET,
+  type MarketauxSanitizedItem,
+} from '@/worker/services/news/marketauxAdapter';
 import { fetchJapanEdinetDocuments } from '@/worker/services/filings/japanEdinetAdapter';
 import { fetchUniverseSecFilings, SecRateLimiter } from '@/worker/services/filings/secEdgarAdapter';
 import {
@@ -838,10 +842,14 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
     try {
       const [securities, listings] = await Promise.all([repo.getAllSecurities(), repo.getAllListings()]);
       const byTicker = new Map<string, { sec: (typeof securities)[number]; mic: string; ticker: string }>();
+      const primaryTickerBySecId = new Map<string, string>();
       for (const l of listings) {
         const sec = securities.find((s) => s.id === l.securityId);
         if (sec && (l.isPrimary || !byTicker.has(l.localTicker.toUpperCase()))) {
           byTicker.set(l.localTicker.toUpperCase(), { sec, mic: l.mic, ticker: l.localTicker });
+        }
+        if (sec && (l.isPrimary || !primaryTickerBySecId.has(l.securityId))) {
+          primaryTickerBySecId.set(l.securityId, l.localTicker);
         }
       }
 
@@ -849,11 +857,18 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
       if (options.syntheticNewsBatch) {
         rawArticles = options.syntheticNewsBatch;
       } else if (options.env.MARKETAUX_API_KEY) {
-        rawArticles = await fetchMarketauxNews(
-          options.env.MARKETAUX_API_KEY,
-          Array.from(byTicker.keys()),
-          fetchImpl,
-        );
+        // Free-plan budget: scheduled runs may use up to 20 of the 25 daily
+        // requests; manual runs are capped at 5 so they cannot starve the
+        // next scheduled sweep. Symbol order prioritizes anchor overlap and
+        // size, and the adapter rotates coverage across runs via a KV cursor.
+        const prioritizedSymbols = [...securities]
+          .sort((a, b) => b.etfOverlapCount - a.etfOverlapCount || b.marketCapUsdBillions - a.marketCapUsdBillions)
+          .map((s) => primaryTickerBySecId.get(s.id))
+          .filter((t): t is string => Boolean(t));
+        rawArticles = await fetchMarketauxNews(options.env.MARKETAUX_API_KEY, prioritizedSymbols, fetchImpl, {
+          cache,
+          maxRequests: options.triggerSource === 'cron' ? MARKETAUX_RUN_REQUEST_BUDGET : 5,
+        });
       }
 
       newsIngested = rawArticles.length;
@@ -881,7 +896,17 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
 
         const triaged: TriagedCandidate[] = [];
 
+        // Skip articles already processed in earlier runs (cluster id embeds
+        // the Marketaux uuid) so the gate/triage/embedding quota is not spent
+        // re-analyzing the same wire items every day.
+        const existingClusterIds = new Set((await repo.getNewsClusters()).map((c) => c.id));
+        let duplicatesSkipped = 0;
+
         for (const article of rawArticles) {
+          if (existingClusterIds.has(`news-sync-${article.externalId}`)) {
+            duplicatesSkipped += 1;
+            continue;
+          }
           const matchedSymbol = article.symbols.find((sym) => byTicker.has(sym.toUpperCase()));
           if (!matchedSymbol) {
             allowlistRejected += 1;
@@ -990,7 +1015,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
           stage: 'news_gemini',
           status: 'ok',
           count: newsClustersUpserted,
-          detail: `Ingested ${newsIngested}, gated out ${newsGatedOut} noise, clustered into ${newsClustersUpserted}`,
+          detail: `Ingested ${newsIngested}, gated out ${newsGatedOut} noise, skipped ${duplicatesSkipped} already-processed, clustered into ${newsClustersUpserted}`,
           durationMs: Date.now() - t0,
         });
       }

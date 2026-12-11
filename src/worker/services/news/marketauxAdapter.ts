@@ -1,4 +1,5 @@
 import { enforceEuDsmSnippet, type SanitizedEuDsmArticle } from '@/shared/compliance';
+import type { CacheStore } from '@/worker/lib/cache';
 
 export interface MarketauxRawItem {
   uuid: string;
@@ -17,35 +18,151 @@ export interface MarketauxSanitizedItem extends SanitizedEuDsmArticle {
   symbols: string[];
 }
 
+/** Free-plan limits (marketaux.com/pricing): 25 requests/day, 3 articles/request. */
+export const MARKETAUX_DAILY_REQUEST_CAP = 25;
+export const MARKETAUX_ARTICLES_PER_REQUEST = 3;
+/** Symbols batched into one request; the plan caps returned articles, not symbols. */
+export const MARKETAUX_SYMBOLS_PER_REQUEST = 3;
+/** Per-run request budget so one batch cannot burn the whole daily allowance. */
+export const MARKETAUX_RUN_REQUEST_BUDGET = 20;
+
+const DAILY_COUNTER_TTL_SECONDS = 86400 * 2;
+const CURSOR_TTL_SECONDS = 86400 * 7;
+
+export function marketauxDailyCounterKey(date: Date = new Date()): string {
+  return `marketaux:requests:${date.toISOString().slice(0, 10)}`;
+}
+
+const CURSOR_KEY = 'marketaux:symbol-cursor';
+const FETCH_WINDOW_HOURS = 48;
+
+export interface MarketauxFetchOptions {
+  cache?: CacheStore | null;
+  /** Max Marketaux requests this run may make (default 20, hard-capped by the daily 25). */
+  maxRequests?: number;
+  /** Window for `published_after`; defaults to the last 48h (matches cluster window). */
+  publishedAfter?: Date;
+}
+
+export async function readMarketauxDailyUsage(cache?: CacheStore | null): Promise<number> {
+  if (!cache) return 0;
+  try {
+    return Number.parseInt((await cache.get(marketauxDailyCounterKey())) ?? '0', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function sanitizeItem(item: MarketauxRawItem): MarketauxSanitizedItem {
+  const sanitized = enforceEuDsmSnippet({
+    title: item.title,
+    shortSnippet: item.snippet ?? item.description ?? '',
+    canonicalUrl: item.url,
+    sourceDomain: item.source,
+    language: item.language ?? 'en',
+    publishedAt: item.published_at,
+  });
+  return {
+    ...sanitized,
+    externalId: item.uuid,
+    symbols: (item.entities ?? []).map((e) => e.symbol),
+  };
+}
+
 /**
- * Polls Marketaux /v1/news/all and strictly enforces EU DSM Art. 15:
- * ONLY title, <=240 char snippet, canonical outbound link, domain, language, and publishedAt are persisted.
+ * Polls Marketaux /v1/news/all under the free-plan budget and strictly
+ * enforces EU DSM Art. 15: ONLY title, <=240 char snippet, canonical outbound
+ * link, domain, language, and publishedAt are persisted.
+ *
+ * Budget rules: at most 3 articles per request (`limit`), at most 25 requests
+ * per UTC day (KV counter incremented before each attempt), and at most
+ * `options.maxRequests` in a single run. Symbols are covered in chunks via a
+ * KV rotation cursor so repeated runs sweep the whole universe instead of
+ * always asking for the same first symbols. A 429 stops further requests and
+ * returns whatever was already collected.
  */
 export async function fetchMarketauxNews(
   apiKey: string,
   symbols: string[],
   fetchImpl: typeof fetch = fetch,
+  options: MarketauxFetchOptions = {},
 ): Promise<MarketauxSanitizedItem[]> {
-  const joined = symbols.slice(0, 20).join(',');
-  const url = `https://api.marketaux.com/v1/news/all?must_have_entities=true&symbols=${encodeURIComponent(joined)}&api_token=${encodeURIComponent(apiKey)}`;
-  const res = await fetchImpl(url);
-  if (!res.ok) {
-    throw new Error(`Marketaux API failed with HTTP ${res.status}`);
+  const cache = options.cache ?? null;
+  const maxRequests = Math.min(
+    options.maxRequests ?? MARKETAUX_RUN_REQUEST_BUDGET,
+    MARKETAUX_DAILY_REQUEST_CAP,
+  );
+  const publishedAfter = options.publishedAfter ?? new Date(Date.now() - FETCH_WINDOW_HOURS * 3_600_000);
+  const publishedAfterParam = publishedAfter.toISOString().slice(0, 19);
+
+  const uniqueSymbols = Array.from(new Set(symbols.map((s) => s.trim()).filter(Boolean)));
+  if (uniqueSymbols.length === 0) return [];
+
+  // Rotation cursor: start where the previous run stopped, wrap around once.
+  let cursor = 0;
+  if (cache) {
+    try {
+      cursor = Number.parseInt((await cache.get(CURSOR_KEY)) ?? '0', 10) || 0;
+    } catch {
+      cursor = 0;
+    }
   }
-  const payload = (await res.json()) as { data?: MarketauxRawItem[] };
-  return (payload.data ?? []).map((item) => {
-    const sanitized = enforceEuDsmSnippet({
-      title: item.title,
-      shortSnippet: item.snippet ?? item.description ?? '',
-      canonicalUrl: item.url,
-      sourceDomain: item.source,
-      language: item.language ?? 'en',
-      publishedAt: item.published_at,
-    });
-    return {
-      ...sanitized,
-      externalId: item.uuid,
-      symbols: (item.entities ?? []).map((e) => e.symbol),
-    };
-  });
+  cursor = cursor % uniqueSymbols.length;
+  const ordered = [...uniqueSymbols.slice(cursor), ...uniqueSymbols.slice(0, cursor)];
+  const chunks: string[][] = [];
+  for (let i = 0; i < ordered.length; i += MARKETAUX_SYMBOLS_PER_REQUEST) {
+    chunks.push(ordered.slice(i, i + MARKETAUX_SYMBOLS_PER_REQUEST));
+  }
+
+  const collected = new Map<string, MarketauxSanitizedItem>();
+  let requestsThisRun = 0;
+  let coveredChunks = 0;
+
+  for (const chunk of chunks) {
+    if (requestsThisRun >= maxRequests) break;
+
+    if (cache) {
+      const usedToday = await readMarketauxDailyUsage(cache);
+      if (usedToday >= MARKETAUX_DAILY_REQUEST_CAP) break;
+      try {
+        await cache.increment(marketauxDailyCounterKey(), DAILY_COUNTER_TTL_SECONDS);
+      } catch {
+        // Counter is best-effort under KV failures; the run budget still applies.
+      }
+    }
+    requestsThisRun += 1;
+    coveredChunks += 1;
+
+    const url =
+      `https://api.marketaux.com/v1/news/all?must_have_entities=true` +
+      `&symbols=${encodeURIComponent(chunk.join(','))}` +
+      `&limit=${MARKETAUX_ARTICLES_PER_REQUEST}&page=1` +
+      `&published_after=${encodeURIComponent(publishedAfterParam)}` +
+      `&api_token=${encodeURIComponent(apiKey)}`;
+    const res = await fetchImpl(url);
+    if (res.status === 429) {
+      // Daily/minute budget hit upstream: keep what we have, stop asking.
+      break;
+    }
+    if (!res.ok) {
+      if (collected.size > 0) break;
+      throw new Error(`Marketaux API failed with HTTP ${res.status}`);
+    }
+    const payload = (await res.json()) as { data?: MarketauxRawItem[] };
+    for (const item of payload.data ?? []) {
+      if (!item?.uuid || collected.has(item.uuid)) continue;
+      collected.set(item.uuid, sanitizeItem(item));
+    }
+  }
+
+  if (cache && coveredChunks > 0) {
+    try {
+      const nextCursor = (cursor + coveredChunks * MARKETAUX_SYMBOLS_PER_REQUEST) % uniqueSymbols.length;
+      await cache.put(CURSOR_KEY, String(nextCursor), CURSOR_TTL_SECONDS);
+    } catch {
+      // Rotation is best-effort; a stale cursor only reshuffles coverage order.
+    }
+  }
+
+  return [...collected.values()];
 }

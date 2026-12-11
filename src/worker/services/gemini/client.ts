@@ -119,6 +119,40 @@ export interface ModelUsageSummaryRow {
   exhausted: boolean;
 }
 
+/**
+ * Minimum spacing between attempts for a model so a minute window never
+ * exceeds its RPM cap: 60s / RPM with a 10% safety margin
+ * (hydrogen-class RPM 5 -> ~13.2s, Flash Lite RPM 15 -> ~4.4s).
+ */
+export function modelPacingIntervalMs(modelId: AllowedGeminiModel): number {
+  return Math.ceil((60_000 / MODEL_RATE_LIMITS[modelId].rpm) * 1.1);
+}
+
+export function modelPacingKey(modelId: AllowedGeminiModel): string {
+  return `gemini:pacing:${modelId}`;
+}
+
+/**
+ * Waits until the model's next pacing slot, then reserves the following slot
+ * in KV. KV writes are best-effort: a cache failure never blocks the call.
+ */
+export async function acquirePacingSlot(
+  cache: CacheStore | null | undefined,
+  modelId: AllowedGeminiModel,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  if (!cache) return;
+  try {
+    const raw = await cache.get(modelPacingKey(modelId));
+    const nextAllowedMs = raw ? Number.parseInt(raw, 10) || 0 : 0;
+    const waitMs = nextAllowedMs - Date.now();
+    if (waitMs > 0) await sleep(waitMs);
+    await cache.put(modelPacingKey(modelId), String(Date.now() + modelPacingIntervalMs(modelId)), 3600);
+  } catch {
+    // Pacing is a safety margin, not a correctness gate: proceed on KV failure.
+  }
+}
+
 export async function readModelUsageSummary(
   cache: CacheStore | null | undefined,
   models: AllowedGeminiModel[],
@@ -213,16 +247,34 @@ export class GeminiQuotaExhaustedError extends Error {
   }
 }
 
+/**
+ * Thrown when per-minute (RPM/burst) limits persist after backoff retries.
+ * Rate limits never cascade to the next model: only daily (RPD) exhaustion does.
+ * Callers degrade this single task to its deterministic fallback.
+ */
+export class GeminiRateLimitedError extends Error {
+  readonly modelId: AllowedGeminiModel;
+  constructor(modelId: AllowedGeminiModel) {
+    super(`Gemini per-minute rate limit persisted for ${modelId} after backoff retries`);
+    this.name = 'GeminiRateLimitedError';
+    this.modelId = modelId;
+  }
+}
+
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Runs `call` against each model in `chain` in order:
  * - models already at their daily cap (KV counter) are skipped,
- * - `quota_exceeded` / `model_not_found` pin the model exhausted and cascade immediately,
- * - `rate_limit_exceeded` / `too_many_requests` back off exponentially and retry the
- *   same model, then cascade,
+ * - every attempt first acquires a pacing slot (minimum spacing from the
+ *   model's RPM cap) and increments the daily counter, so failed attempts
+ *   count against the quota exactly as the provider counts them,
+ * - `quota_exceeded` / `model_not_found` pin the model exhausted and cascade
+ *   to the next model (the only path that descends the chain),
+ * - `rate_limit_exceeded` / `too_many_requests` back off exponentially and
+ *   retry the SAME model; if the minute limit persists the cascade stops
+ *   with GeminiRateLimitedError and the caller falls back for that one task,
  * - any other error propagates to the caller (deterministic fallback).
- * Successful calls increment the model's daily counter.
  */
 export async function withModelCascade<T>(
   chain: AllowedGeminiModel[],
@@ -240,9 +292,10 @@ export async function withModelCascade<T>(
     if (cache && (await isModelExhaustedToday(cache, model))) continue;
 
     for (let attempt = 0; attempt <= rateRetries; attempt += 1) {
+      await acquirePacingSlot(cache, model, sleep);
+      await recordModelUsage(cache, model);
       try {
         const result = await call(model);
-        await recordModelUsage(cache, model);
         return { result, modelUsed: model };
       } catch (err) {
         const kind = classifyGeminiError(err);
@@ -256,7 +309,9 @@ export async function withModelCascade<T>(
             await sleep(backoff);
             continue;
           }
-          break;
+          // Minute limits do not descend the chain: stop here and let the
+          // caller degrade this single task to its deterministic fallback.
+          throw new GeminiRateLimitedError(model);
         }
         throw err;
       }

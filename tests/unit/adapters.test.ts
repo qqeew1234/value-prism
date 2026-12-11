@@ -19,7 +19,11 @@ import {
   TwelveDataAdapter,
 } from '@/worker/services/market-data';
 import { InMemoryCacheStore } from '@/worker/lib/cache';
-import { fetchMarketauxNews } from '@/worker/services/news/marketauxAdapter';
+import {
+  fetchMarketauxNews,
+  marketauxDailyCounterKey,
+  MARKETAUX_DAILY_REQUEST_CAP,
+} from '@/worker/services/news/marketauxAdapter';
 import {
   detectForm4ClusterBuying,
   extractXbrlTimeSeriesByEndDate,
@@ -188,6 +192,83 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     const redacted = redactSecrets({ apiKey: 'secret123', nested: { authorization: 'Bearer abc.def' } }) as Record<string, unknown>;
     expect(redacted.apiKey).toBe('[REDACTED]');
     expect((redacted.nested as Record<string, unknown>).authorization).toBe('[REDACTED]');
+  });
+
+  it('chunks symbols into per-request groups with limit=3 and published_after window (free plan)', async () => {
+    const seenUrls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      seenUrls.push(String(url));
+      const symbols = new URL(String(url)).searchParams.get('symbols') ?? '';
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              uuid: `u-${symbols}`,
+              title: `News ${symbols}`,
+              snippet: 'snippet',
+              url: 'https://example.com/n',
+              source: 'example.com',
+              language: 'en',
+              published_at: '2026-12-05T00:00:00Z',
+              entities: [{ symbol: symbols.split(',')[0] }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const items = await fetchMarketauxNews(
+      'test-key',
+      ['SHEL', 'MU', 'JPM', 'TTE', '7203', '8306', 'SAP'],
+      fetchMock as unknown as typeof fetch,
+    );
+    // 7 symbols / 3 per request = 3 requests, each capped at 3 articles.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(items).toHaveLength(3);
+    for (const url of seenUrls) {
+      const params = new URL(url).searchParams;
+      expect(params.get('limit')).toBe('3');
+      expect(params.get('published_after')).toBeTruthy();
+      expect((params.get('symbols') ?? '').split(',').length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('stops at the 25/day Marketaux budget using the KV attempt counter', async () => {
+    const cache = new InMemoryCacheStore();
+    await cache.put(marketauxDailyCounterKey(), String(MARKETAUX_DAILY_REQUEST_CAP - 1));
+
+    const fetchMock = vi.fn(async (url: string) => {
+      const symbols = new URL(String(url)).searchParams.get('symbols') ?? '';
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              uuid: `u-${symbols}`,
+              title: 'News',
+              snippet: 'snippet',
+              url: 'https://example.com/n',
+              source: 'example.com',
+              language: 'en',
+              published_at: '2026-12-05T00:00:00Z',
+              entities: [{ symbol: symbols.split(',')[0] }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const items = await fetchMarketauxNews(
+      'test-key',
+      ['SHEL', 'MU', 'JPM', 'TTE', '7203', '8306'],
+      fetchMock as unknown as typeof fetch,
+      { cache },
+    );
+    // Only 1 of the 25 daily requests remained: a single chunk is fetched.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(items).toHaveLength(1);
+    expect(await cache.get(marketauxDailyCounterKey())).toBe(String(MARKETAUX_DAILY_REQUEST_CAP));
   });
 
   it('registers all 7 anchor ETF sources, parses TwelveData /time_series bars, and fetches SEC filings', async () => {

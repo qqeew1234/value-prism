@@ -47,6 +47,10 @@ import {
   readMarketDataQuota,
 } from './services/market-data';
 import { getGeminiMode, isGeminiEnabled, readModelUsageSummary } from './services/gemini/client';
+import {
+  MARKETAUX_DAILY_REQUEST_CAP,
+  readMarketauxDailyUsage,
+} from './services/news/marketauxAdapter';
 import { ALLOWED_GEMINI_MODELS } from '@/shared/model-policy';
 import { ALL_SYNC_STAGES, runDailyUniverseSync } from './services/sync/pipeline';
 import { buildSyncHealthReport } from './services/sync/health';
@@ -119,9 +123,10 @@ export function createApp() {
     const audit = await repo.auditAllowlistCompliance();
     const provider = createMarketDataProvider(c.env ?? {}, cache);
     const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
-    const [geminiUsage, marketDataQuota] = await Promise.all([
+    const [geminiUsage, marketDataQuota, marketauxRequestsUsedToday] = await Promise.all([
       readModelUsageSummary(cache, [...ALLOWED_GEMINI_MODELS]),
       readMarketDataQuota(cache, tdDailyCap, tdMinCap),
+      readMarketauxDailyUsage(cache),
     ]);
 
     return c.json({
@@ -138,6 +143,10 @@ export function createApp() {
       geminiEnabled: isGeminiEnabled(c.env),
       geminiMode: getGeminiMode(c.env),
       geminiUsage,
+      marketauxUsage: {
+        requestsUsedToday: marketauxRequestsUsedToday,
+        dailyCap: MARKETAUX_DAILY_REQUEST_CAP,
+      },
       universeAudit: audit,
       timestamp: new Date().toISOString(),
     });
