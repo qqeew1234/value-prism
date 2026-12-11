@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, type ReactNode } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
@@ -11,7 +11,6 @@ import {
   Sun,
   Moon,
   Languages,
-  X,
   ExternalLink,
   UserCheck,
   PowerOff,
@@ -19,7 +18,6 @@ import {
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
 import { useAuth } from '@/client/lib/auth';
-import { fetchJson } from '@/client/lib/api';
 import { useApiResource } from '@/client/lib/useApiResource';
 import {
   PUBLISHER_EXCLUSION_DISCLAIMER,
@@ -27,23 +25,16 @@ import {
   UNIVERSE_ATTRIBUTION_NOTICE,
 } from '@/shared/compliance';
 import { formatPct } from '@/shared/currency';
-import type { AnchorEtf, SearchEtfHit } from '@/shared/types';
-
-interface QuickSearchRow {
-  shareClassFigi: string;
-  name: string;
-  countryCode: string;
-  gicsSector: string;
-  primaryTicker: string;
-  primaryMic: string;
-}
+import type { AnchorEtf } from '@/shared/types';
+import { QuickSearchModal } from './QuickSearchModal';
+import { useQuickSearch } from './useQuickSearch';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
   const { authenticated, user, geminiEnabled, authError, signInAsTier, signOut } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
+  const quickSearch = useQuickSearch();
 
   useEffect(() => {
     const path = location.pathname;
@@ -136,76 +127,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     etfs?: Array<Pick<AnchorEtf, 'ticker' | 'name' | 'priceUsd' | 'dayChangePct' | 'weightedPe'>>;
   }>('/api/anchor-etfs');
   const etfs = ribbonData?.etfs ?? [];
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchRows, setSearchRows] = useState<QuickSearchRow[]>([]);
-  const [searchEtfHits, setSearchEtfHits] = useState<SearchEtfHit[]>([]);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [activeSearchIdx, setActiveSearchIdx] = useState(0);
-  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
-
-  const closeSearch = useCallback(() => {
-    setSearchOpen(false);
-    setSearchQuery('');
-    searchTriggerRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      fetchJson<{ hits?: QuickSearchRow[]; etfHits?: SearchEtfHit[] }>(
-        `/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`,
-        { signal: controller.signal },
-      )
-        .then((data) => {
-          setSearchRows(data.hits ?? []);
-          setSearchEtfHits(data.etfHits ?? []);
-          setSearchError(null);
-          setActiveSearchIdx(0);
-        })
-        .catch((err: unknown) => {
-          if (err instanceof Error && err.name === 'AbortError') return;
-          setSearchRows([]);
-          setSearchEtfHits([]);
-          setSearchError(err instanceof Error ? err.message : 'Search failed.');
-        });
-    }, 120);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [searchOpen, searchQuery]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setSearchOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        closeSearch();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeSearch]);
-
-  const filteredSearch = searchRows;
-  const totalSearchItems = searchEtfHits.length + filteredSearch.length;
-
-  const navigateSearchItem = (index: number) => {
-    if (index < searchEtfHits.length) {
-      const etfHit = searchEtfHits[index];
-      if (!etfHit) return;
-      closeSearch();
-      navigate(`/etfs/${etfHit.ticker}`);
-      return;
-    }
-    const secHit = filteredSearch[index - searchEtfHits.length];
-    if (!secHit) return;
-    closeSearch();
-    navigate(`/stocks/${secHit.shareClassFigi}`);
-  };
 
   const navItems = [
     { to: '/', label: t('nav.pulse'), icon: Activity, end: true },
@@ -320,10 +241,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
 
             <button
-              ref={searchTriggerRef}
+              ref={quickSearch.searchTriggerRef}
               type="button"
               aria-haspopup="dialog"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => quickSearch.setSearchOpen(true)}
               className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm cursor-pointer transition-colors"
               style={{
                 background: 'var(--bg-surface-subtle)',
@@ -463,159 +384,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </footer>
 
       {/* Quick Search Modal (Ctrl/Cmd + K) */}
-      {searchOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('nav.search')}
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
-          style={{ background: 'rgba(15, 23, 42, 0.45)' }}
-          onClick={closeSearch}
-        >
-          <div
-            className="w-full max-w-lg rounded-xl border overflow-hidden"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2.5 px-4 py-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-              <Search className="w-4 h-4" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
-              <input
-                type="text"
-                autoFocus
-                role="combobox"
-                aria-expanded={true}
-                aria-controls="quick-search-results"
-                aria-activedescendant={
-                  totalSearchItems > 0 ? `quick-search-option-${activeSearchIdx}` : undefined
-                }
-                aria-label={t('nav.search')}
-                autoComplete="off"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown' && totalSearchItems > 0) {
-                    e.preventDefault();
-                    setActiveSearchIdx((idx) => (idx + 1) % totalSearchItems);
-                  } else if (e.key === 'ArrowUp' && totalSearchItems > 0) {
-                    e.preventDefault();
-                    setActiveSearchIdx((idx) => (idx - 1 + totalSearchItems) % totalSearchItems);
-                  } else if (e.key === 'Enter' && totalSearchItems > 0) {
-                    e.preventDefault();
-                    navigateSearchItem(activeSearchIdx);
-                  }
-                }}
-                placeholder={t('nav.search')}
-                className="flex-1 bg-transparent text-sm outline-none"
-                style={{ color: 'var(--ink-primary)' }}
-              />
-              <button
-                type="button"
-                onClick={closeSearch}
-                className="p-1 rounded cursor-pointer"
-                style={{ color: 'var(--ink-muted)' }}
-                aria-label="Close search"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div
-              id="quick-search-results"
-              role="listbox"
-              aria-label={t('nav.search')}
-              className="max-h-96 overflow-y-auto divide-y"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              {searchEtfHits.length > 0 && (
-                <div>
-                  <div
-                    className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider"
-                    style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-muted)' }}
-                  >
-                    {t('nav.etfs')}
-                  </div>
-                  {searchEtfHits.map((etfHit, idx) => (
-                    <button
-                      key={etfHit.ticker}
-                      id={`quick-search-option-${idx}`}
-                      role="option"
-                      aria-selected={activeSearchIdx === idx}
-                      type="button"
-                      onMouseEnter={() => setActiveSearchIdx(idx)}
-                      onClick={() => navigateSearchItem(idx)}
-                      className="w-full px-4 py-2.5 flex items-center justify-between text-left cursor-pointer transition-colors"
-                      style={{
-                        background: activeSearchIdx === idx ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
-                      }}
-                    >
-                      <div>
-                        <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                          <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
-                            {etfHit.ticker}
-                          </span>
-                          {etfHit.name}
-                        </div>
-                        <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                          {etfHit.issuer} · {etfHit.strategyType.replace(/_/g, ' ')}
-                        </div>
-                      </div>
-                      <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
-                        P/E {etfHit.weightedPe.toFixed(1)}x
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {filteredSearch.map((row, idx) => {
-                const flatIdx = searchEtfHits.length + idx;
-                return (
-                  <button
-                    key={row.shareClassFigi}
-                    id={`quick-search-option-${flatIdx}`}
-                    role="option"
-                    aria-selected={activeSearchIdx === flatIdx}
-                    type="button"
-                    onMouseEnter={() => setActiveSearchIdx(flatIdx)}
-                    onClick={() => navigateSearchItem(flatIdx)}
-                    className="w-full px-4 py-3 flex items-center justify-between text-left cursor-pointer hover:opacity-90 transition-colors"
-                    style={{
-                      background: activeSearchIdx === flatIdx ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
-                    }}
-                  >
-                    <div>
-                      <div className="text-sm font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                        <span className="font-mono-num mr-2" style={{ color: 'var(--accent-blue)' }}>
-                          {row.primaryTicker}
-                        </span>
-                        {row.name}
-                      </div>
-                      <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                        {row.countryCode} · {row.primaryMic} · {row.gicsSector}
-                      </div>
-                    </div>
-                    <span className="font-mono-num text-xs" style={{ color: 'var(--ink-muted)' }}>
-                      {row.shareClassFigi}
-                    </span>
-                  </button>
-                );
-              })}
-              {searchError ? (
-                <div role="alert" className="px-4 py-6 text-center text-sm" style={{ color: 'var(--negative-ink)' }}>
-                  {searchError}
-                </div>
-              ) : totalSearchItems === 0 ? (
-                <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
-                  {t('shell.noSearchMatch')}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      )}
+      <QuickSearchModal controls={quickSearch} />
     </div>
   );
 }
