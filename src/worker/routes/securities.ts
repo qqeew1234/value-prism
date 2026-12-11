@@ -1,0 +1,158 @@
+import { computeFactorPercentiles, medianOfPositive } from '@/shared/analytics';
+import { PUBLISHER_EXCLUSION_DISCLAIMER } from '@/shared/compliance';
+import { fetchEcbFxRates } from '../services/fx/frankfurter';
+import { buildPrimaryListingMap } from '../lib/listings';
+import { BarsParamsSchema, CompareParamsSchema, SearchParamsSchema } from '../schemas';
+import { cacheOf, repoOf, type ApiApp } from './helpers';
+
+export function registerSecurityRoutes(app: ApiApp): void {
+  app.get('/api/compare', async (c) => {
+    const parsed = CompareParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid compare query parameters', issues: parsed.error.issues }, 400);
+    }
+    const figis = Array.from(
+      new Set(
+        parsed.data.figis
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    if (figis.length < 2 || figis.length > 4) {
+      return c.json({ error: 'Provide between 2 and 4 unique security FIGIs to compare' }, 400);
+    }
+
+    const repo = repoOf(c);
+    const items = await repo.getCompareBundle(figis, parsed.data.range);
+    if (items.length < 2) {
+      return c.json({ error: 'At least 2 valid developed-market securities are required' }, 404);
+    }
+    return c.json({
+      range: parsed.data.range,
+      items,
+      compliance: {
+        disclaimer: PUBLISHER_EXCLUSION_DISCLAIMER,
+      },
+    });
+  });
+
+  app.get('/api/search', async (c) => {
+    const parsed = SearchParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid search parameters', issues: parsed.error.issues }, 400);
+    }
+    const repo = repoOf(c);
+    const [hits, etfs] = await Promise.all([
+      repo.searchSecurities(parsed.data.q, parsed.data.limit),
+      repo.getAnchorEtfs(),
+    ]);
+    const needle = parsed.data.q.trim().toLowerCase();
+    const etfHits = (
+      needle
+        ? etfs.filter((e) =>
+            `${e.ticker} ${e.name} ${e.issuer} ${e.indexName} ${e.regionScope}`.toLowerCase().includes(needle),
+          )
+        : etfs.slice(0, 3)
+    ).map((e) => ({
+      ticker: e.ticker,
+      name: e.name,
+      issuer: e.issuer,
+      strategyType: e.strategyType,
+      weightedPe: e.weightedPe,
+    }));
+
+    return c.json({
+      query: parsed.data.q,
+      count: hits.length,
+      engine: c.env?.DB ? 'd1-fts5' : 'in-memory',
+      hits,
+      etfHits,
+    });
+  });
+
+  app.get('/api/stocks/:figi', async (c) => {
+    const figi = c.req.param('figi');
+    const repo = repoOf(c);
+    const cache = cacheOf(c);
+    const security = await repo.getSecurityByIdentifier(figi);
+    if (!security) {
+      return c.json({ error: `Security not found in developed value universe: ${figi}` }, 404);
+    }
+
+    const [secListings, secHoldings, valueTrapReport, secNews, secFilings, fx, sectorSecurities] =
+      await Promise.all([
+        repo.getListingsForSecurity(security.id),
+        repo.getHoldingsForSecurity(security.id),
+        repo.getValueTrapReport(security.id),
+        repo.getNewsClusters(security.id),
+        repo.getFilings(security.id),
+        fetchEcbFxRates(cache),
+        repo.getSecuritiesBySector(security.gicsSector),
+      ]);
+    const securities = [...sectorSecurities].sort(
+      (a, b) => b.marketCapUsdBillions - a.marketCapUsdBillions,
+    );
+    // Percentile fallback sample is only needed when the sector cohort is too small.
+    const allUniverse = securities.length >= 4 ? securities : await repo.getAllSecurities();
+    const peerIds = securities.map((p) => p.id);
+    const [listings, reports] = await Promise.all([
+      repo.getListingsForSecurities(peerIds),
+      repo.getValueTrapReportsForSecurities(peerIds),
+    ]);
+
+    const primaryBySec = buildPrimaryListingMap(listings);
+
+    const sectorPeers = securities.map((p) => {
+      const primary = primaryBySec.get(p.id);
+      return {
+        ...p,
+        primaryTicker: primary?.localTicker ?? '',
+        primaryMic: primary?.mic ?? '',
+        thesisStatus: reports.get(p.id)?.thesisStatus ?? 'intact',
+      };
+    });
+
+    const sectorMedians = {
+      fwdPe: medianOfPositive(sectorPeers.map((p) => p.fwdPe)),
+      pbRatio: medianOfPositive(sectorPeers.map((p) => p.pbRatio)),
+      evToCfo: medianOfPositive(sectorPeers.map((p) => p.evToCfo)),
+      fcfYieldPct: medianOfPositive(sectorPeers.map((p) => p.fcfYieldPct)),
+      shareholderYieldPct: medianOfPositive(sectorPeers.map((p) => p.shareholderYieldPct)),
+    };
+
+    const factorPercentiles = computeFactorPercentiles(security, securities, allUniverse);
+
+    return c.json({
+      security,
+      listings: secListings,
+      etfHoldings: secHoldings,
+      valueTrapReport,
+      sectorMedians,
+      factorPercentiles,
+      peers: sectorPeers,
+      news: secNews,
+      filings: secFilings,
+      fx,
+    });
+  });
+
+  app.get('/api/stocks/:figi/bars', async (c) => {
+    const figi = c.req.param('figi');
+    const parsed = BarsParamsSchema.safeParse(c.req.query());
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid bars query parameters', issues: parsed.error.issues }, 400);
+    }
+    const repo = repoOf(c);
+    const result = await repo.getBarsAndMarkers(
+      figi,
+      parsed.data.listingId,
+      parsed.data.range,
+      parsed.data.benchmarkEtf,
+    );
+    if (!result) {
+      return c.json({ error: `Bars not found for ${figi}` }, 404);
+    }
+    return c.json(result);
+  });
+}
