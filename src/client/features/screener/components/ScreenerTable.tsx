@@ -1,0 +1,223 @@
+import { Link } from 'react-router-dom';
+import { ArrowUpDown, Star } from 'lucide-react';
+import { useI18n } from '@/client/lib/i18n';
+import { ThesisBadge } from '@/client/components/thesis/ThesisBadge';
+import { formatCurrencyValue, formatMultiple, formatPct } from '@/shared/currency';
+import type { ScreenerRow } from '@/worker/db/repository';
+import { PAGE_SIZE } from '../screener.constants';
+
+interface ScreenerTableProps {
+  rows: ScreenerRow[];
+  totalCount: number;
+  page: number;
+  onPageChange: (next: number) => void;
+  currency: 'NATIVE' | 'USD';
+  loading: boolean;
+  error: string | null;
+  onSort: (col: string) => void;
+  watchlistFigis: Set<string>;
+  onToggleWatchlist: (figi: string) => void;
+  compareFigis: string[];
+  onToggleCompareFigi: (figi: string) => void;
+}
+
+export function ScreenerTable({
+  rows,
+  totalCount,
+  page,
+  onPageChange,
+  currency,
+  loading,
+  error,
+  onSort,
+  watchlistFigis,
+  onToggleWatchlist,
+  compareFigis,
+  onToggleCompareFigi,
+}: ScreenerTableProps) {
+  const { t } = useI18n();
+
+  return (
+    <section
+      className="rounded-xl border overflow-hidden"
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+    >
+      <div className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 text-xs" style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
+        <span>
+          {t('screener.showing')} <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{rows.length}</strong> {t('screener.ofCount')}{' '}
+          <strong className="font-mono-num" style={{ color: 'var(--ink-primary)' }}>{totalCount}</strong> {t('screener.developedEquitiesNote')}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={page === 0}
+            onClick={() => onPageChange(Math.max(0, page - 1))}
+            className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
+            style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+          >
+            {t('screener.prev')}
+          </button>
+          <span className="font-mono-num">
+            {t('screener.page')} {page + 1} / {Math.max(1, Math.ceil(totalCount / PAGE_SIZE))}
+          </span>
+          <button
+            type="button"
+            disabled={(page + 1) * PAGE_SIZE >= totalCount}
+            onClick={() => onPageChange(page + 1)}
+            className="px-2.5 py-1 rounded border font-semibold cursor-pointer disabled:opacity-40"
+            style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
+          >
+            {t('screener.next')}
+          </button>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr
+              className="border-b text-xs uppercase tracking-wider"
+              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
+            >
+              <th className="py-3 px-4 font-semibold">{t('screener.securityVenue')}</th>
+              <th className="py-3 px-3 font-semibold text-right">{t('screener.price')} ({currency})</th>
+              <th className="py-3 px-3 font-semibold text-right">
+                <button type="button" onClick={() => onSort('dayChangePct')} className="inline-flex items-center gap-1 cursor-pointer">
+                  1D % <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold text-right">
+                <button type="button" onClick={() => onSort('fwdPe')} className="inline-flex items-center gap-1 cursor-pointer">
+                  Fwd P/E <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold text-right">
+                <button type="button" onClick={() => onSort('pbRatio')} className="inline-flex items-center gap-1 cursor-pointer">
+                  P/B <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold text-right">
+                <button type="button" onClick={() => onSort('fcfYieldPct')} className="inline-flex items-center gap-1 cursor-pointer">
+                  FCF Yld <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold text-right">
+                <button type="button" onClick={() => onSort('shareholderYieldPct')} className="inline-flex items-center gap-1 cursor-pointer">
+                  Sh. Yield <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold text-center">
+                <button type="button" onClick={() => onSort('piotroskiFScore')} className="inline-flex items-center gap-1 cursor-pointer">
+                  F-Score <ArrowUpDown className="w-3 h-3" />
+                </button>
+              </th>
+              <th className="py-3 px-3 font-semibold">{t('screener.etfOverlap')}</th>
+              <th className="py-3 px-4 font-semibold">{t('thesis.aiThesis')}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+            {rows.map((row) => {
+              const pos = row.dayChangePct >= 0;
+              return (
+                <tr
+                  key={row.shareClassFigi}
+                  className="transition-colors hover:opacity-95"
+                  style={{ height: 56 }}
+                >
+                  <td className="py-3 px-4">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={compareFigis.includes(row.shareClassFigi)}
+                        disabled={!compareFigis.includes(row.shareClassFigi) && compareFigis.length >= 4}
+                        onChange={() => onToggleCompareFigi(row.shareClassFigi)}
+                        aria-label={`Select ${row.name} for comparison`}
+                        className="mt-1.5 rounded cursor-pointer accent-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void onToggleWatchlist(row.shareClassFigi)}
+                        className="mt-0.5 p-1 rounded cursor-pointer"
+                        style={{ color: watchlistFigis.has(row.shareClassFigi) ? 'var(--warning)' : 'var(--ink-muted)' }}
+                        aria-label={`${t('screener.watchlist')}: ${row.name}`}
+                      >
+                        <Star className="w-4 h-4" fill={watchlistFigis.has(row.shareClassFigi) ? 'currentColor' : 'none'} />
+                      </button>
+                      <Link to={`/stocks/${row.shareClassFigi}`} className="group block">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-num font-bold text-sm group-hover:underline" style={{ color: 'var(--accent-blue)' }}>
+                            {row.primaryListing.localTicker}
+                          </span>
+                          <span className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
+                            {row.countryCode} · {row.primaryListing.mic}
+                          </span>
+                        </div>
+                        <div className="text-xs font-medium mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
+                          {row.name} <span style={{ color: 'var(--ink-muted)' }}>· {row.gicsSector}</span>
+                        </div>
+                      </Link>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono-num font-semibold">
+                    <div>{formatCurrencyValue(row.displayPrice, row.displayCurrency)}</div>
+                    {row.normalizedGbpPrice && currency === 'NATIVE' && (
+                      <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                        = £{row.normalizedGbpPrice.toFixed(2)}
+                      </div>
+                    )}
+                  </td>
+                  <td
+                    className="py-3 px-3 text-right font-mono-num font-semibold"
+                    style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}
+                  >
+                    {formatPct(row.dayChangePct)}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(row.fwdPe)}</td>
+                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(row.pbRatio)}</td>
+                  <td className="py-3 px-3 text-right font-mono-num">{row.fcfYieldPct.toFixed(1)}%</td>
+                  <td className="py-3 px-3 text-right font-mono-num font-semibold" style={{ color: 'var(--positive)' }}>
+                    {row.shareholderYieldPct.toFixed(2)}%
+                  </td>
+                  <td className="py-3 px-3 text-center">
+                    <span
+                      className="inline-block font-mono-num font-bold text-xs px-2 py-1 rounded-md"
+                      style={{
+                        background: row.piotroskiFScore >= 7 ? 'var(--positive-soft)' : row.piotroskiFScore >= 5 ? 'var(--warning-soft)' : 'var(--negative-soft)',
+                        color: row.piotroskiFScore >= 7 ? 'var(--positive-ink)' : row.piotroskiFScore >= 5 ? 'var(--warning-ink)' : 'var(--negative-ink)',
+                      }}
+                    >
+                      {row.piotroskiFScore}/9
+                    </span>
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="flex flex-wrap gap-1">
+                      {row.etfMemberships.slice(0, 4).map((m) => (
+                        <span
+                          key={m.etfTicker}
+                          className="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
+                          style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
+                        >
+                          {m.etfTicker}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="py-3 px-4">
+                    <ThesisBadge status={row.thesisStatus} />
+                  </td>
+                </tr>
+              );
+            })}
+            {!loading && !error && rows.length === 0 && (
+              <tr>
+                <td colSpan={10} className="py-10 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
+                  No developed-market value securities match the active filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

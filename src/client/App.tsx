@@ -8,7 +8,9 @@ import { AppShell } from './components/layout/AppShell';
 import { LocalizedRouteErrorBoundary } from './components/ErrorBoundary';
 
 const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default: m.PulsePage })));
-const ScreenerPage = lazy(() => import('./pages/ScreenerPage').then((m) => ({ default: m.ScreenerPage })));
+const ScreenerPage = lazy(() =>
+  import('./features/screener/ScreenerPage').then((m) => ({ default: m.ScreenerPage })),
+);
 const ComparePage = lazy(() => import('./pages/ComparePage').then((m) => ({ default: m.ComparePage })));
 const StockWorkbenchPage = lazy(() =>
   import('./pages/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
