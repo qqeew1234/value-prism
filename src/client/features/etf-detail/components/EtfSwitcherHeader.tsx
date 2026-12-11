@@ -1,0 +1,46 @@
+import { Link } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
+import { useI18n } from '@/client/lib/i18n';
+import type { AnchorEtf } from '@/shared/types';
+
+interface EtfSwitcherHeaderProps {
+  activeTicker: string;
+  peerEtfs: AnchorEtf[];
+}
+
+export function EtfSwitcherHeader({ activeTicker, peerEtfs }: EtfSwitcherHeaderProps) {
+  const { t } = useI18n();
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Link
+        to="/etfs"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+        style={{ color: 'var(--accent-blue)' }}
+      >
+        <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+        {t('etfDetail.allAnchors')}
+      </Link>
+
+      <div className="flex flex-wrap gap-1.5">
+        {peerEtfs.map((p) => {
+          const active = p.ticker === activeTicker;
+          return (
+            <Link
+              key={p.ticker}
+              to={`/etfs/${p.ticker}`}
+              className="px-2.5 py-1 rounded-md border text-xs font-mono-num font-bold transition-colors"
+              style={{
+                background: active ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
+                borderColor: active ? 'var(--accent-blue-border)' : 'var(--border-default)',
+                color: active ? 'var(--accent-blue)' : 'var(--ink-secondary)',
+              }}
+            >
+              {p.ticker}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

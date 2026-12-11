@@ -1,0 +1,95 @@
+import { Link } from 'react-router-dom';
+import { TrendingDown, TrendingUp } from 'lucide-react';
+import { useI18n } from '@/client/lib/i18n';
+import { formatMultiple, formatPct } from '@/shared/currency';
+import type { ScreenerRow } from '@/worker/db/repository';
+
+interface MoversGridProps {
+  topGainers: ScreenerRow[];
+  topDecliners: ScreenerRow[];
+  topYielders: ScreenerRow[];
+  deepQuality: ScreenerRow[];
+}
+
+export function MoversGrid({ topGainers, topDecliners, topYielders, deepQuality }: MoversGridProps) {
+  const { t } = useI18n();
+
+  return (
+    <section className="space-y-3">
+      <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+        {t('pulse.moversTitle')}
+      </h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {[
+          {
+            title: t('pulse.topGainers'),
+            icon: TrendingUp,
+            accent: 'var(--positive)',
+            items: topGainers,
+            metric: (s: ScreenerRow) => formatPct(s.dayChangePct),
+            metricColor: 'var(--positive)',
+          },
+          {
+            title: t('pulse.topDecliners'),
+            icon: TrendingDown,
+            accent: 'var(--negative)',
+            items: topDecliners,
+            metric: (s: ScreenerRow) => formatPct(s.dayChangePct),
+            metricColor: 'var(--negative)',
+          },
+          {
+            title: t('pulse.topYielders'),
+            icon: TrendingUp,
+            accent: 'var(--accent-blue)',
+            items: topYielders,
+            metric: (s: ScreenerRow) => `${s.shareholderYieldPct.toFixed(2)}%`,
+            metricColor: 'var(--positive)',
+          },
+          {
+            title: t('pulse.deepValue'),
+            icon: TrendingUp,
+            accent: 'var(--accent-ai)',
+            items: deepQuality,
+            metric: (s: ScreenerRow) => `${formatMultiple(s.fwdPe)} · F${s.piotroskiFScore}`,
+            metricColor: 'var(--accent-blue)',
+          },
+        ].map((card) => {
+          const Icon = card.icon;
+          return (
+            <div
+              key={card.title}
+              className="rounded-xl border p-4 space-y-2.5"
+              style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
+                <Icon className="w-3.5 h-3.5" style={{ color: card.accent }} aria-hidden="true" />
+                <span>{card.title}</span>
+              </div>
+              <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {card.items.map((s) => (
+                  <Link
+                    key={s.shareClassFigi}
+                    to={`/stocks/${s.shareClassFigi}`}
+                    className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs hover:opacity-85"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono-num font-bold mr-1.5" style={{ color: 'var(--accent-blue)' }}>
+                        {s.primaryListing.localTicker}
+                      </span>
+                      <span className="truncate" style={{ color: 'var(--ink-primary)' }}>
+                        {s.name}
+                      </span>
+                    </div>
+                    <span className="font-mono-num font-bold shrink-0" style={{ color: card.metricColor }}>
+                      {card.metric(s)}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

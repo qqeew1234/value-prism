@@ -7,7 +7,9 @@ import { AuthProvider } from './lib/auth';
 import { AppShell } from './components/layout/AppShell';
 import { LocalizedRouteErrorBoundary } from './components/ErrorBoundary';
 
-const PulsePage = lazy(() => import('./pages/PulsePage').then((m) => ({ default: m.PulsePage })));
+const PulsePage = lazy(() =>
+  import('./features/pulse/PulsePage').then((m) => ({ default: m.PulsePage })),
+);
 const ScreenerPage = lazy(() =>
   import('./features/screener/ScreenerPage').then((m) => ({ default: m.ScreenerPage })),
 );
@@ -20,8 +22,12 @@ const StockWorkbenchPage = lazy(() =>
 const EtfsPage = lazy(() =>
   import('./features/etfs/EtfsPage').then((m) => ({ default: m.EtfsPage })),
 );
-const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })));
-const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
+const EtfDetailPage = lazy(() =>
+  import('./features/etf-detail/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })),
+);
+const WirePage = lazy(() =>
+  import('./features/wire/WirePage').then((m) => ({ default: m.WirePage })),
+);
 const SyncStatusPage = lazy(() =>
   import('./features/sync/SyncStatusPage').then((m) => ({ default: m.SyncStatusPage })),
 );
