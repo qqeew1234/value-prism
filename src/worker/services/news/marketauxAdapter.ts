@@ -23,8 +23,17 @@ export const MARKETAUX_DAILY_REQUEST_CAP = 25;
 export const MARKETAUX_ARTICLES_PER_REQUEST = 3;
 /** Symbols batched into one request; the plan caps returned articles, not symbols. */
 export const MARKETAUX_SYMBOLS_PER_REQUEST = 3;
-/** Per-run request budget so one batch cannot burn the whole daily allowance. */
-export const MARKETAUX_RUN_REQUEST_BUDGET = 20;
+/**
+ * Per-run request budget so one batch cannot burn the whole daily allowance.
+ * Kept at 5 (not the full 20) because live model calls take ~30s each on this
+ * tier: a larger sweep would exceed the sync stage's HTTP timeout before the
+ * gate/triage calls for the fetched articles could finish.
+ */
+export const MARKETAUX_RUN_REQUEST_BUDGET = 5;
+/** Spacing between chunk requests so bursts do not trip upstream rate limits. */
+export const MARKETAUX_INTER_REQUEST_DELAY_MS = 1500;
+/** Wait before retrying a chunk once after an upstream 429. */
+export const MARKETAUX_RATE_LIMIT_RETRY_DELAY_MS = 6000;
 
 const DAILY_COUNTER_TTL_SECONDS = 86400 * 2;
 const CURSOR_TTL_SECONDS = 86400 * 7;
@@ -115,23 +124,14 @@ export async function fetchMarketauxNews(
   }
 
   const collected = new Map<string, MarketauxSanitizedItem>();
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
   let requestsThisRun = 0;
   let coveredChunks = 0;
+  let stopped = false;
 
-  for (const chunk of chunks) {
-    if (requestsThisRun >= maxRequests) break;
-
-    if (cache) {
-      const usedToday = await readMarketauxDailyUsage(cache);
-      if (usedToday >= MARKETAUX_DAILY_REQUEST_CAP) break;
-      try {
-        await cache.increment(marketauxDailyCounterKey(), DAILY_COUNTER_TTL_SECONDS);
-      } catch {
-        // Counter is best-effort under KV failures; the run budget still applies.
-      }
-    }
-    requestsThisRun += 1;
-    coveredChunks += 1;
+  for (const [chunkIndex, chunk] of chunks.entries()) {
+    if (stopped || requestsThisRun >= maxRequests) break;
+    if (chunkIndex > 0) await sleep(MARKETAUX_INTER_REQUEST_DELAY_MS);
 
     const url =
       `https://api.marketaux.com/v1/news/all?must_have_entities=true` +
@@ -139,20 +139,53 @@ export async function fetchMarketauxNews(
       `&limit=${MARKETAUX_ARTICLES_PER_REQUEST}&page=1` +
       `&published_after=${encodeURIComponent(publishedAfterParam)}` +
       `&api_token=${encodeURIComponent(apiKey)}`;
-    const res = await fetchImpl(url);
-    if (res.status === 429) {
-      // Daily/minute budget hit upstream: keep what we have, stop asking.
-      break;
+
+    let chunkDone = false;
+    for (let attempt = 0; attempt < 2 && !chunkDone && !stopped; attempt += 1) {
+      if (requestsThisRun >= maxRequests) {
+        stopped = true;
+        break;
+      }
+      if (cache) {
+        const usedToday = await readMarketauxDailyUsage(cache);
+        if (usedToday >= MARKETAUX_DAILY_REQUEST_CAP) {
+          stopped = true;
+          break;
+        }
+        try {
+          await cache.increment(marketauxDailyCounterKey(), DAILY_COUNTER_TTL_SECONDS);
+        } catch {
+          // Counter is best-effort under KV failures; the run budget still applies.
+        }
+      }
+      requestsThisRun += 1;
+
+      const res = await fetchImpl(url);
+      if (res.status === 429) {
+        if (attempt === 0) {
+          // Transient burst limit: wait, then retry this chunk once.
+          await sleep(MARKETAUX_RATE_LIMIT_RETRY_DELAY_MS);
+          continue;
+        }
+        // Persistent rate limit: keep what we have, stop asking this run.
+        stopped = true;
+        break;
+      }
+      if (!res.ok) {
+        if (collected.size > 0) {
+          stopped = true;
+          break;
+        }
+        throw new Error(`Marketaux API failed with HTTP ${res.status}`);
+      }
+      const payload = (await res.json()) as { data?: MarketauxRawItem[] };
+      for (const item of payload.data ?? []) {
+        if (!item?.uuid || collected.has(item.uuid)) continue;
+        collected.set(item.uuid, sanitizeItem(item));
+      }
+      chunkDone = true;
     }
-    if (!res.ok) {
-      if (collected.size > 0) break;
-      throw new Error(`Marketaux API failed with HTTP ${res.status}`);
-    }
-    const payload = (await res.json()) as { data?: MarketauxRawItem[] };
-    for (const item of payload.data ?? []) {
-      if (!item?.uuid || collected.has(item.uuid)) continue;
-      collected.set(item.uuid, sanitizeItem(item));
-    }
+    if (chunkDone) coveredChunks += 1;
   }
 
   if (cache && coveredChunks > 0) {

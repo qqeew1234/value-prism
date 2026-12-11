@@ -271,6 +271,36 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     expect(await cache.get(marketauxDailyCounterKey())).toBe(String(MARKETAUX_DAILY_REQUEST_CAP));
   });
 
+  it('retries a chunk once after an upstream 429 instead of dropping it', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                uuid: 'u-retry',
+                title: 'Shell buyback',
+                snippet: 'snippet',
+                url: 'https://example.com/n',
+                source: 'example.com',
+                language: 'en',
+                published_at: '2026-12-05T00:00:00Z',
+                entities: [{ symbol: 'SHEL' }],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const items = await fetchMarketauxNews('test-key', ['SHEL'], fetchMock as unknown as typeof fetch);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(items).toHaveLength(1);
+    expect(items[0].externalId).toBe('u-retry');
+  });
+
   it('registers all 7 anchor ETF sources, parses TwelveData /time_series bars, and fetches SEC filings', async () => {
     expect(Object.keys(ANCHOR_ETF_CSV_SOURCES)).toHaveLength(7);
 
