@@ -161,21 +161,46 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(content).toMatch(/\/index\.html[\s\S]*?Cache-Control: public, max-age=0, must-revalidate/);
   });
 
-  it('loads the yunyun.page hub nav widget with CSP origins scoped to that hub', () => {
+  it('has no yunyun.page floating widget and shows the hub mark only as a dual-logo header image', () => {
     expect(YUNYUN_HUB_ORIGIN).toBe('https://yunyun.page');
 
+    // The floating hub widget script must be gone entirely.
     const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
-    expect(html).toContain(
-      '<script src="https://yunyun.page/nav.js" data-position="bottom-right" defer></script>',
-    );
+    expect(html).not.toContain('https://yunyun.page/nav.js');
+    expect(html).not.toContain('data-position="bottom-right"');
 
-    // The widget's script, projects.json fetch, and hub/project icons must be allowed by
-    // the production CSP — and only from the yunyun.page hub origins.
+    // Dual logo in the header brand: [Yunyun hub] / [current service], hub mark first,
+    // theme-switched (dark: logo-mark.svg, light: favicon.svg), small and muted until hover.
+    const appShell = fs.readFileSync(
+      path.resolve(srcRoot, 'client/components/layout/AppShell.tsx'),
+      'utf8',
+    );
+    const hubHrefAt = appShell.indexOf('href="https://yunyun.page"');
+    const serviceLinkAt = appShell.indexOf('<Link to="/"');
+    expect(hubHrefAt).toBeGreaterThanOrEqual(0);
+    expect(hubHrefAt).toBeLessThan(serviceLinkAt);
+    expect(appShell).toContain('aria-label="윤윤 서비스 허브로 이동"');
+    expect(appShell).toContain("theme === 'dark'");
+    expect(appShell).toContain("'https://yunyun.page/logo-mark.svg'");
+    expect(appShell).toContain("'https://yunyun.page/favicon.svg'");
+    expect(appShell).toContain('width="22"');
+    expect(appShell).toContain('height="22"');
+    expect(appShell).toContain("borderRadius: '6px'");
+    expect(appShell).toContain('opacity-[0.78]');
+    expect(appShell).toContain('hover:opacity-100');
+    expect(appShell).toContain('opacity: 0.28');
+
+    // Only the hub logo <img> is allowed by the production CSP — no hub script, no
+    // projects.json fetch, and no sibling-subdomain (*.yunyun.page) images.
     const prodCsp = buildContentSecurityPolicy({ production: true });
-    expect(prodCsp).toContain(`script-src 'self' '${INLINE_THEME_SCRIPT_SHA256}' https://yunyun.page;`);
-    expect(prodCsp).toContain("connect-src 'self' https://yunyun.page;");
-    expect(prodCsp).toContain("img-src 'self' data: https://yunyun.page https://*.yunyun.page;");
-    // The widget's shadow-root <style> element is governed by style-src-elem.
+    expect(prodCsp).toContain(`script-src 'self' '${INLINE_THEME_SCRIPT_SHA256}';`);
+    expect(prodCsp.split(';').find((d) => d.trim().startsWith('script-src'))).not.toContain('yunyun.page');
+    expect(prodCsp).toContain("connect-src 'self';");
+    expect(prodCsp).toContain("img-src 'self' data: https://yunyun.page;");
+    expect(prodCsp).not.toContain('*.yunyun.page');
+    expect(prodCsp).not.toContain('nav.js');
+    // 'unsafe-inline' style elements remain for the TradingView attribution logo, which
+    // injects a runtime <style> element (layout.attributionLogo is licence-required).
     expect(prodCsp).toContain("style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com;");
   });
 

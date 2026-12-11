@@ -142,7 +142,7 @@ npx wrangler deploy
 - **Pro 티어 셀프 승격 차단**: `POST /api/auth/session`의 `tier: "pro"` 요청은 `PRO_TIER_EMAILS` 허용목록 이메일만 수용되며, 나머지는 오류 대신 `free`로 강등된다(`tierDowngraded: true`). 프로덕션에서 허용목록이 없으면 시드 데모 계정(`pro.analyst@valueprism.app`)도 `free`로 강등된다.
 - **보안 헤더 이중 적용**: 워커 생성 응답(`/api/*`)은 Hono 미들웨어가, 정적 자산 응답(SPA 문서·`/assets/*`)은 `public/_headers`가 동일 정책(CSP·X-Frame-Options·nosniff·Referrer-Policy·Permissions-Policy·COOP)을 부여한다. 두 정책은 `src/shared/securityHeaders.ts` 단일 소스에서 파생되며 정적 감사 테스트가 불일치를 차단한다.
   - 프로덕션 CSP의 `script-src`는 `index.html` 인라인 테마 부트스트랩 스크립트의 SHA-256 해시만 허용한다. 해당 스크립트 수정 시 `src/shared/securityHeaders.ts`의 `INLINE_THEME_SCRIPT_SHA256`과 `public/_headers`를 함께 갱신해야 한다(감사 테스트가 기대 해시와 함께 실패로 알려준다).
-  - 예외적으로 `index.html`의 yunyun.page 허브 네비게이션 위젯(`nav.js`)을 위해 `https://yunyun.page` 스크립트, `projects.json` fetch, `yunyun.page`/`*.yunyun.page` 아이콘 이미지, 그리고 위젯이 Shadow DOM에 주입하는 `<style>` 요소를 위한 `style-src-elem 'unsafe-inline'`를 허용한다(`YUNYUN_HUB_ORIGIN`, 정적 감사 테스트가 위젯 태그와 함께 고정).
+  - yunyun.page 플로팅 허브 위젯(`nav.js`)은 제거되었다. 헤더 브랜드의 이중 로고(`[윤윤 로고] / [Value Prism]`, `AppShell.tsx`)가 허브 마크 이미지(`logo-mark.svg`/`favicon.svg`)만 `https://yunyun.page`에서 불러오므로 프로덕션 CSP는 `img-src`에 해당 origin만 허용한다(`YUNYUN_HUB_ORIGIN`, 스크립트/fetch/와일드카드 서브도메인은 불허; 정적 감사 테스트가 위젯 부재와 함께 고정). `style-src-elem 'unsafe-inline'`는 TradingView 어트리뷰션 로고가 런타임에 주입하는 `<style>` 요소 때문에 유지된다.
   - `/assets/*` 해시 파일명 번들은 `Cache-Control: public, max-age=31536000, immutable`로 상시 캐시된다.
 - **세션 쿠키 `Secure` 플래그**: `ENVIRONMENT=production`일 때만 부여되므로, 배포 시 반드시 위 `wrangler vars put ENVIRONMENT production`을 실행한다. 누락 여부는 `GET /api/health`의 `environment` 필드로 즉시 확인할 수 있다.
 

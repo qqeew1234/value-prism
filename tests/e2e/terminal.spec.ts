@@ -1,13 +1,13 @@
 import { expect, test, type ConsoleMessage } from '@playwright/test';
 
 /**
- * The yunyun.page hub nav widget (index.html) renders a built-in fallback project list
- * whose `ai.yunyun.page` icon currently fails DNS resolution. The browser logs a
- * "Failed to load resource" console error for it, but the widget hides failed icons
- * by design, so it is not an application error. Exclude only errors originating from
+ * The header dual logo loads its mark from yunyun.page (logo-mark.svg / favicon.svg).
+ * In offline/sandboxed runs that decorative external image may fail to load and log a
+ * "Failed to load resource" console error, but it is not an application error (the 22px
+ * header link box and its aria-label remain). Exclude only errors originating from
  * yunyun.page resources; every other console error still fails these tests.
  */
-function isYunyunWidgetResourceError(msg: ConsoleMessage): boolean {
+function isYunyunHubResourceError(msg: ConsoleMessage): boolean {
   try {
     const { hostname } = new URL(msg.location().url);
     return hostname === 'yunyun.page' || hostname.endsWith('.yunyun.page');
@@ -20,12 +20,18 @@ test.describe('Value Prism Global Terminal E2E', () => {
   test('renders all 5 routes with zero console errors, TradingView v5 canvas & Gemini status badge', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error' && !isYunyunWidgetResourceError(msg)) consoleErrors.push(msg.text());
+      if (msg.type() === 'error' && !isYunyunHubResourceError(msg)) consoleErrors.push(msg.text());
     });
 
     // 1. Global Value Pulse (/)
     await page.goto('/');
     await expect(page.getByText('Value Prism', { exact: true })).toBeVisible();
+    // Dual-logo header brand: [Yunyun hub] / [Value Prism], and no floating hub widget.
+    const hubLink = page.getByRole('link', { name: '윤윤 서비스 허브로 이동' });
+    await expect(hubLink).toBeVisible();
+    await expect(hubLink).toHaveAttribute('href', 'https://yunyun.page');
+    await expect(hubLink.locator('img')).toHaveAttribute('src', /yunyun\.page\/(logo-mark|favicon)\.svg/);
+    await expect(page.locator('script[src*="yunyun.page/nav.js"]')).toHaveCount(0);
     await expect(page.getByText('Global Developed Value Universe Map')).toBeVisible();
     // The OFF badge renders only when Gemini is disabled; deployed config now
     // enables it (wrangler vars), while local .dev.vars may disable it for dev.
@@ -110,7 +116,7 @@ test.describe('Value Prism Global Terminal E2E', () => {
   test('renders Pulse FX/Movers, ETF Overlap/X-Ray, Screener presets to Compare, Chart SMA/Area, and Ctrl+K ETF search', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error' && !isYunyunWidgetResourceError(msg)) consoleErrors.push(msg.text());
+      if (msg.type() === 'error' && !isYunyunHubResourceError(msg)) consoleErrors.push(msg.text());
     });
 
     // Pulse FX Strip & Market Movers
@@ -167,6 +173,8 @@ test.describe('Value Prism Global Terminal E2E', () => {
     for (const route of routes) {
       await page.goto(route.path);
       await expect(page.getByText(route.heading).first()).toBeVisible();
+      // The dual-logo hub link stays visible and the header does not wrap at 375px.
+      await expect(page.getByRole('link', { name: '윤윤 서비스 허브로 이동' })).toBeVisible();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

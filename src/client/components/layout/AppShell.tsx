@@ -184,22 +184,47 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5 shrink-0">
-              <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-                <polygon points="14,2 26,24 2,24" fill="var(--accent-blue-soft)" stroke="var(--accent-blue)" strokeWidth="2" strokeLinejoin="round" />
-                <line x1="14" y1="2" x2="14" y2="24" stroke="var(--accent-blue)" strokeWidth="1.5" strokeOpacity="0.65" />
-                <line x1="14" y1="13" x2="23" y2="20" stroke="var(--positive)" strokeWidth="1.75" />
-                <line x1="14" y1="13" x2="5" y2="20" stroke="var(--accent-ai)" strokeWidth="1.75" />
-              </svg>
-              <div className="leading-tight">
-                <div className="text-base font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-                  Value Prism
+            {/* Dual-logo brand: [Yunyun hub] / [current service]. The hub mark stays small
+                and muted (opacity 0.78, full on hover/focus) next to the service logo. */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <a
+                href="https://yunyun.page"
+                aria-label="윤윤 서비스 허브로 이동"
+                className="inline-flex items-center shrink-0 opacity-[0.78] hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+              >
+                <img
+                  src={theme === 'dark' ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
+                  alt=""
+                  width="22"
+                  height="22"
+                  style={{ borderRadius: '6px', display: 'block' }}
+                />
+              </a>
+              <span
+                aria-hidden="true"
+                className="text-sm leading-none select-none"
+                style={{ color: 'var(--ink-muted)', opacity: 0.28 }}
+              >
+                /
+              </span>
+              <Link to="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                  <polygon points="14,2 26,24 2,24" fill="var(--accent-blue-soft)" stroke="var(--accent-blue)" strokeWidth="2" strokeLinejoin="round" />
+                  <line x1="14" y1="2" x2="14" y2="24" stroke="var(--accent-blue)" strokeWidth="1.5" strokeOpacity="0.65" />
+                  <line x1="14" y1="13" x2="23" y2="20" stroke="var(--positive)" strokeWidth="1.75" />
+                  <line x1="14" y1="13" x2="5" y2="20" stroke="var(--accent-ai)" strokeWidth="1.75" />
+                </svg>
+                <div className="leading-tight">
+                  <div className="text-base font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                    Value Prism
+                  </div>
+                  {/* Hidden below sm so the dual-logo brand + header actions fit 375px without wrapping. */}
+                  <div className="hidden sm:block text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                    Developed Value Terminal
+                  </div>
                 </div>
-                <div className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
-                  Developed Value Terminal
-                </div>
-              </div>
-            </Link>
+              </Link>
+            </div>
 
             <nav className="hidden md:flex items-center gap-1" aria-label="Main navigation">
               {navItems.map(({ to, label, icon: Icon, end }) => (
