@@ -17,7 +17,9 @@ const ComparePage = lazy(() =>
 const StockWorkbenchPage = lazy(() =>
   import('./features/stock-workbench/StockWorkbenchPage').then((m) => ({ default: m.StockWorkbenchPage })),
 );
-const EtfsPage = lazy(() => import('./pages/EtfsPage').then((m) => ({ default: m.EtfsPage })));
+const EtfsPage = lazy(() =>
+  import('./features/etfs/EtfsPage').then((m) => ({ default: m.EtfsPage })),
+);
 const EtfDetailPage = lazy(() => import('./pages/EtfDetailPage').then((m) => ({ default: m.EtfDetailPage })));
 const WirePage = lazy(() => import('./pages/WirePage').then((m) => ({ default: m.WirePage })));
 const SyncStatusPage = lazy(() =>
