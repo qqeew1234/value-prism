@@ -70,6 +70,19 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
+      # E2E boots the dev server (`npm run dev`), which must run as development:
+      # wrangler.jsonc defaults ENVIRONMENT=production (fail-closed), and without
+      # a .dev.vars override that makes POST /api/auth/session fail with 503
+      # SESSION_SECRET_REQUIRED, leaving the header auth button stuck on "Guest"
+      # (the auth-tier E2E timed out waiting for "Free (5/d)"). A local checkout
+      # masks this via the developer's .dev.vars (ENVIRONMENT=development);
+      # CI has no .dev.vars, so write the minimal development override here —
+      # after the build/secrets gate above, so nothing can leak into dist/.
+      # Non-production then uses the built-in dev session-secret fallback.
+      - name: Write E2E dev vars (ENVIRONMENT=development)
+        shell: bash
+        run: printf 'ENVIRONMENT=development\n' > .dev.vars
+
       - name: E2E tests
         run: npm run test:e2e
 
