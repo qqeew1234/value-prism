@@ -184,45 +184,61 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
-            {/* Dual-logo brand: [Yunyun hub] / [current service]. The hub mark stays small
-                and muted (opacity 0.78, full on hover/focus) next to the service logo. */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Dual-logo brand: [Yunyun hub] | [current service]. The hub mark stays
+                muted (opacity 0.78, full on hover/focus) next to the service logo.
+                Standard preset at >=640px (32px logos, 18px divider/name, gap-3);
+                Compact below 640px (28px logos, 16px divider, text-base, gap-2).
+                Both marks share the same width/height attributes and CSS sizes;
+                selection/drag are disabled on the whole lockup. */}
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0 select-none [-webkit-user-drag:none]">
               <a
                 href="https://yunyun.page"
                 aria-label="윤윤 서비스 허브로 이동"
-                className="inline-flex items-center shrink-0 opacity-[0.78] hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                draggable={false}
+                className="inline-flex items-center shrink-0 select-none [-webkit-user-drag:none] opacity-[0.78] hover:opacity-100 focus-visible:opacity-100 transition-opacity"
               >
                 <img
                   src={theme === 'dark' ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
                   alt=""
-                  width="22"
-                  height="22"
-                  style={{ borderRadius: '6px', display: 'block' }}
+                  width="32"
+                  height="32"
+                  draggable={false}
+                  className="block w-7 h-7 sm:w-8 sm:h-8 select-none [-webkit-user-drag:none]"
+                  style={{ borderRadius: '6px' }}
                 />
               </a>
               <span
                 aria-hidden="true"
-                className="text-sm leading-none select-none"
-                style={{ color: 'var(--ink-muted)', opacity: 0.28 }}
+                className="h-4 sm:h-[18px] shrink-0 select-none"
+                style={{ width: '1px', background: 'currentColor', opacity: 0.2 }}
+              />
+              <Link
+                to="/"
+                draggable={false}
+                className="flex items-center gap-2 sm:gap-3 shrink-0 select-none [-webkit-user-drag:none]"
               >
-                /
-              </span>
-              <Link to="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-                <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                <svg
+                  width="32"
+                  height="32"
+                  viewBox="0 0 28 28"
+                  fill="none"
+                  aria-hidden="true"
+                  className="block w-7 h-7 sm:w-8 sm:h-8 shrink-0 select-none [-webkit-user-drag:none]"
+                >
                   <polygon points="14,2 26,24 2,24" fill="var(--accent-blue-soft)" stroke="var(--accent-blue)" strokeWidth="2" strokeLinejoin="round" />
                   <line x1="14" y1="2" x2="14" y2="24" stroke="var(--accent-blue)" strokeWidth="1.5" strokeOpacity="0.65" />
                   <line x1="14" y1="13" x2="23" y2="20" stroke="var(--positive)" strokeWidth="1.75" />
                   <line x1="14" y1="13" x2="5" y2="20" stroke="var(--accent-ai)" strokeWidth="1.75" />
                 </svg>
-                <div className="leading-tight">
-                  <div className="text-base font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                <span className="flex flex-col leading-tight">
+                  <span className="text-base sm:text-lg font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
                     Value Prism
-                  </div>
+                  </span>
                   {/* Hidden below sm so the dual-logo brand + header actions fit 375px without wrapping. */}
-                  <div className="hidden sm:block text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                  <span className="hidden sm:block text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
                     Developed Value Terminal
-                  </div>
-                </div>
+                  </span>
+                </span>
               </Link>
             </div>
 
