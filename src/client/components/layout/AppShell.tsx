@@ -21,26 +21,21 @@ import { QuickSearchModal } from './QuickSearchModal';
 import { useQuickSearch } from './useQuickSearch';
 import { AnchorRibbon } from './AnchorRibbon';
 import {
-  BottomNav,
-  FixedRail,
   HeaderUtilities,
   LockupHeader,
   PrismMarkBlue,
-  PulseRail,
   RibbonHeader,
-  StickyRail,
   SyncHeader,
+  TopNav,
   WireHeader,
   WordmarkHeader,
   type ShellChromeState,
 } from './ShellChrome';
 
 /**
- * Per-route shells from the Stitch screens (project 7216192704299864876,
- * Command Center redesign). Each route keeps its own screen's shell:
- * pulse = w-16 labeled rail + h-14 header; screener/compare/stocks/etfs =
- * fixed icon rail + standalone ribbon + their own header heights; etf-detail/
- * wire/sync = sticky slim rails with in-header ribbons. Palette overrides
+ * Per-route headers from the Stitch screens (project 7216192704299864876,
+ * Command Center redesign), with the main navigation unified as a top menu
+ * row under each header (no left rails or bottom bars). Palette overrides
  * live in index.css under [data-shell="…"].
  */
 type ShellVariant =
@@ -273,6 +268,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <HeaderUtilities variant="pulse" chrome={chrome} />
       </div>
+      <TopNav variant="pulse" chrome={chrome} />
     </header>
   );
 
@@ -280,8 +276,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   switch (variant) {
     case 'screener':
       shell = (
-        <div data-shell="screener" className="min-h-screen flex flex-col md:pl-14 pb-16 md:pb-0" style={shellStyle}>
-          <FixedRail variant="screener" chrome={chrome} />
+        <div data-shell="screener" className="min-h-screen flex flex-col" style={shellStyle}>
           <AnchorRibbon variant="standalone" />
           <WordmarkHeader chrome={chrome} pillText={t('nav.screener')} />
           {authBanner}
@@ -292,10 +287,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       break;
     case 'compare':
       shell = (
-        <div data-shell="compare" className="min-h-screen flex flex-col md:pl-16 pb-14 md:pb-0" style={shellStyle}>
-          <FixedRail variant="compare" chrome={chrome} />
+        <div data-shell="compare" className="min-h-screen flex flex-col" style={shellStyle}>
           <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-16" showStrip={false} />
+          <LockupHeader chrome={chrome} heightClass="h-16" navVariant="charcoal" />
           {authBanner}
           <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
           <ComplianceFooter />
@@ -304,10 +298,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       break;
     case 'stocks':
       shell = (
-        <div data-shell="stocks" className="min-h-screen flex flex-col md:pl-14 pb-14 md:pb-0" style={shellStyle}>
-          <FixedRail variant="stocks" chrome={chrome} />
+        <div data-shell="stocks" className="min-h-screen flex flex-col" style={shellStyle}>
           <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-10" showStrip />
+          <LockupHeader chrome={chrome} heightClass="h-10" navVariant="charcoal" />
           {authBanner}
           <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
           <ComplianceFooter />
@@ -316,10 +309,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       break;
     case 'etfs':
       shell = (
-        <div data-shell="etfs" className="min-h-screen flex flex-col md:pl-14 pb-16 md:pb-0" style={shellStyle}>
-          <FixedRail variant="etfs" chrome={chrome} />
+        <div data-shell="etfs" className="min-h-screen flex flex-col" style={shellStyle}>
           <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-12" showStrip />
+          <LockupHeader chrome={chrome} heightClass="h-12" navVariant="etfs" />
           {authBanner}
           <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
           <ComplianceFooter />
@@ -328,57 +320,41 @@ export function AppShell({ children }: { children: ReactNode }) {
       break;
     case 'etf-detail':
       shell = (
-        <div data-shell="etf-detail" className="min-h-screen flex" style={shellStyle}>
-          <StickyRail variant="etf-detail" chrome={chrome} />
-          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
-            <RibbonHeader chrome={chrome} />
-            {authBanner}
-            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
-            <ComplianceFooter />
-          </div>
-          <BottomNav variant="etf-detail" chrome={chrome} />
+        <div data-shell="etf-detail" className="min-h-screen flex flex-col" style={shellStyle}>
+          <RibbonHeader chrome={chrome} />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+          <ComplianceFooter />
         </div>
       );
       break;
     case 'wire':
       shell = (
-        <div data-shell="wire" className="min-h-screen flex" style={shellStyle}>
-          <StickyRail variant="wire" chrome={chrome} />
-          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
-            <WireHeader chrome={chrome} />
-            {authBanner}
-            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
-            <ComplianceFooter />
-          </div>
-          <BottomNav variant="wire" chrome={chrome} />
+        <div data-shell="wire" className="min-h-screen flex flex-col" style={shellStyle}>
+          <WireHeader chrome={chrome} />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
         </div>
       );
       break;
     case 'sync':
       shell = (
-        <div data-shell="sync" className="min-h-screen flex" style={shellStyle}>
-          <StickyRail variant="sync" chrome={chrome} />
-          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
-            <SyncHeader chrome={chrome} />
-            {authBanner}
-            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
-            <ComplianceFooter />
-          </div>
-          <BottomNav variant="sync" chrome={chrome} />
+        <div data-shell="sync" className="min-h-screen flex flex-col" style={shellStyle}>
+          <SyncHeader chrome={chrome} />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
         </div>
       );
       break;
     default:
       shell = (
-        <div data-shell="pulse" className="min-h-screen flex" style={shellStyle}>
-          <PulseRail chrome={chrome} />
-          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
-            {pulseHeader}
-            {authBanner}
-            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
-            <ComplianceFooter />
-          </div>
-          <BottomNav variant="pulse" chrome={chrome} />
+        <div data-shell="pulse" className="min-h-screen flex flex-col" style={shellStyle}>
+          {pulseHeader}
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+          <ComplianceFooter />
         </div>
       );
   }

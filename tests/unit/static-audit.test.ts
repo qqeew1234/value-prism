@@ -161,7 +161,7 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(content).toMatch(/\/index\.html[\s\S]*?Cache-Control: public, max-age=0, must-revalidate/);
   });
 
-  it('has no yunyun.page floating widget and shows the hub mark only as a rail/lockup brand image', () => {
+  it('has no yunyun.page floating widget and shows the hub mark only as a lockup brand image', () => {
     expect(YUNYUN_HUB_ORIGIN).toBe('https://yunyun.page');
 
     // The floating hub widget script must be gone entirely.
@@ -169,11 +169,10 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(html).not.toContain('https://yunyun.page/nav.js');
     expect(html).not.toContain('data-position="bottom-right"');
 
-    // Per-route Stitch shells: the Yunyun hub mark appears only as brand chrome —
-    // in the Pulse rail (below the prism), the dual-logo lockup headers
-    // (compare/stocks/etfs), and the slim rails (etf-detail/wire/sync).
-    // Theme-switched (dark: logo-mark.svg, light: favicon.svg), muted at
-    // opacity-[0.78]/75 until hover, drag disabled.
+    // Per-route headers: the Yunyun hub mark appears only as brand chrome in
+    // the dual-logo lockup headers (compare/stocks/etfs). Theme-switched
+    // (dark: logo-mark.svg, light: favicon.svg), muted at opacity-[0.78]
+    // until hover, drag disabled.
     const shellChrome = fs.readFileSync(
       path.resolve(srcRoot, 'client/components/layout/ShellChrome.tsx'),
       'utf8',
@@ -184,16 +183,15 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(shellChrome).toContain("'https://yunyun.page/logo-mark.svg'");
     expect(shellChrome).toContain("'https://yunyun.page/favicon.svg'");
     // HubMark is the single <img> definition behind every hub placement; its
-    // width/height attrs come from attrSize (24px rail default, 32px in the
-    // lockup so hub and service marks share the same 1:1 size spec).
+    // width/height attrs come from attrSize (24px default, 32px in the lockup
+    // so hub and service marks share the same 1:1 size spec).
     expect(shellChrome).toContain('width={attrSize}');
     expect(shellChrome).toContain('attrSize = 24');
     expect(shellChrome).toContain('attrSize={32}');
-    expect(shellChrome).toContain('block w-6 h-6 rounded');
     expect(shellChrome).toContain('block w-7 h-7 sm:w-8 sm:h-8');
     expect(shellChrome).toContain('opacity-[0.78]');
     expect(shellChrome).toContain('hover:opacity-100');
-    // Rail/lockup chrome is non-selectable; hub links + img disable dragging.
+    // Lockup chrome is non-selectable; hub links + img disable dragging.
     expect(shellChrome).toContain('select-none');
     expect(shellChrome).toContain('[-webkit-user-drag:none]');
     expect(shellChrome.match(/draggable=\{false\}/g)?.length).toBeGreaterThanOrEqual(4);

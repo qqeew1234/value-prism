@@ -128,14 +128,13 @@ is a printed financial broadsheet crossed with an instrument panel — quiet, fa
 color spent only where it carries meaning: prism blue for navigation and links, indigo reserved
 exclusively for AI-generated content, green/red strictly for signed market movement.
 
-Density is deliberately high but disciplined, never cramped: every route keeps the shell from its
-own Stitch screen — Pulse and the slim-rail routes (ETF detail, Wire, Sync) use a sticky left icon
-rail, while Screener, Compare, Stock Workbench and ETFs use a fixed icon rail beside a standalone
-40px anchor-ETF ribbon and their own header heights — the content column caps at 1560px, and
+Density is deliberately high but disciplined, never cramped: every route keeps its Stitch header
+form (heights, lockups, ribbon placement), and the main navigation sits in a top menu row directly
+under each header at every width — the content column caps at 1560px, and
 cards use a flat 1px shadow so hundreds of numbers can sit side by side without visual noise. A one-click dark terminal variant keeps
 the same structure on neutral zinc (`#09090B` canvas, `#111114` surface) with lightened blue/indigo
-accents. The brand mark is a faceted prism diamond in deep navy to bright blue (monochrome zinc on
-the icon rails), signalling the core metaphor: one undervalued name refracted into four value spectra.
+accents. The brand mark is a faceted prism diamond in deep navy to bright blue (monochrome zinc in
+the Sync mobile header), signalling the core metaphor: one undervalued name refracted into four value spectra.
 
 ## 2. Color Palette & Roles
 
@@ -182,8 +181,8 @@ the icon rails), signalling the core metaphor: one undervalued name refracted in
 
 ### Buttons
 - 8px radius (`rounded-lg`), 1px slate border on white/subtle fills for utility buttons (language, theme, search); primary actions use Prism Blue or Ink fills with white text.
-- Rail nav items differ per shell: Pulse uses 44px rounded-xl icon+label buttons (active = Prism Blue Soft fill + blue semibold 9px label); the icon rails use 36–40px icon-only buttons with charcoal active fills (`#18181B` or `var(--accent-charcoal)`) — no underline, no elevation.
-- Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip; tier pill bordered on Pulse, borderless on the compact/lockup headers; locale/theme are bordered buttons — 32px on compact headers, 36px on lockup headers, and at the Pulse rail foot on desktop). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
+- Top menu items are 32px-high rounded-lg icon+label pills: inactive transparent with secondary ink (surface-hover on hover), active fills per route family (see Navigation) — no underline, no elevation.
+- Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip; tier pill bordered on Pulse, borderless on the compact/lockup headers; locale/theme are bordered buttons — 32px on compact headers, 36px on lockup headers, 36px in the Pulse header at every width). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
 - Transitions are color/opacity only (~150ms); no scale, bounce, or shadow play. `prefers-reduced-motion` collapses motion to near-zero.
 
 ### Cards & Data Containers
@@ -192,17 +191,22 @@ the icon rails), signalling the core metaphor: one undervalued name refracted in
 - Tables are borderless-row style: hairline row dividers in subtle slate, mono numerals right-aligned, sticky minimal headers in 11px uppercase muted ink.
 
 ### Navigation
-- Per-route chrome (each route reproduces its own Stitch screen's shell):
-  - `/` Pulse — 64px sticky labeled rail (prism + hub at top, six 44px icon+9px-label items, `EN`/`KO` + theme at the foot) beside a 56px sticky header (18px bold h1 + muted subline; search + tier at right). No ribbon.
-  - `/screener` — fixed 56px icon rail (36px items, charcoal active) + 40px standalone anchor-ETF ribbon + 48px header (bold wordmark + mono route pill; compact utilities with Languages icon).
-  - `/compare` — fixed 64px icon rail (40px items) + ribbon + 64px dual-logo lockup header (hub mark, divider, prism, two-line wordmark).
-  - `/stocks/:id` — fixed 56px icon rail (36px items, no active item) + ribbon + 40px lockup header; mobile keeps the in-header text nav strip above the bottom rail bar.
-  - `/etfs` — fixed 56px charcoal rail (`#18181B` background, zinc icons) + ribbon + 48px lockup header; mobile keeps the text strip above the charcoal bottom bar.
-  - `/etfs/:ticker` — sticky 56px slim rail (40px items, charcoal active, hub at rail foot) + 48px header whose left side is the anchor-ETF ribbon inline (P/E at xl only).
-  - `/wire` — sticky 56px slim rail + 48px header (wordmark + `/wire` pill; ribbon inline at xl without P/E).
-  - `/sync` — sticky 64px slim rail (40px items, 20px icons) + 48px header (mobile wordmark / desktop wordmark + `/sync`; xs ribbon inline).
-  Mobile navigation per route: Pulse/ETF-detail/Sync use a labeled fixed bottom nav, Wire a fixed icon-only bottom bar, Screener/Compare/Stocks/ETFs transform their fixed rail into a bottom bar (Stocks and ETFs also keep the in-header strip). Pulse additionally keeps mobile locale/theme buttons in its header so both controls stay reachable without the rail.
-- Active nav: Prism Blue Soft fill on Pulse; charcoal fills (`#18181B` / `var(--accent-charcoal)` / `#27272A` on the charcoal rail) everywhere else. Brand marks: blue prism on Pulse and in lockups, monochrome zinc prism on the icon rails, light-on-dark prism on the charcoal ETFs rail.
+- Top menu row: the six primary items (Pulse, Screener, Compare, ETFs, Wire, Status) sit in a
+  44px menu row directly under every route's header row, sticky together with the header, at every
+  viewport width (horizontally scrollable on small screens). There are no left rails and no bottom
+  navigation bars. Items are icon+label pills; the active item fills Prism Blue Soft on Pulse and
+  the route's charcoal tone elsewhere (`#18181B`, `#27272A` on ETFs, `var(--accent-charcoal)` on
+  ETF detail/Wire, theme-dependent charcoal on Sync; Stock Workbench has no active item).
+- Per-route headers (each route keeps its Stitch screen's header form):
+  - `/` Pulse — 56px header (mobile prism home link, 18px bold h1 + muted subline; search, tier, locale and theme at right). No ribbon.
+  - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (bold wordmark + mono route pill; compact utilities with Languages icon).
+  - `/compare` — ribbon + 64px dual-logo lockup header (hub mark, divider, prism, two-line wordmark).
+  - `/stocks/:id` — ribbon + 40px lockup header.
+  - `/etfs` — ribbon + 48px lockup header.
+  - `/etfs/:ticker` — 48px header whose left side is the anchor-ETF ribbon inline (P/E at xl only).
+  - `/wire` — 48px header (wordmark + `/wire` pill; ribbon inline at xl without P/E).
+  - `/sync` — 48px header (mobile wordmark / desktop wordmark + `/sync`; xs ribbon inline).
+- Brand marks: blue prism on Pulse and in lockups, monochrome zinc prism in the Sync mobile header.
 - A slim compliance footer closes every page (mt-6, py-4): service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
 
 ### Inputs & Forms
@@ -232,7 +236,7 @@ the icon rails), signalling the core metaphor: one undervalued name refracted in
 - Visual weight is intentionally flat: emphasis comes from ink darkness and accent color of labels, not size inflation or shadows.
 
 ### Responsive Behavior & Touch
-- Breakpoints: 640px (sm, gutters/brand step-up), 768px (md, nav switches to bottom strip), 1024px (lg, multi-column grids), 1280px (xl, widest card splits).
+- Breakpoints: 640px (sm, gutters/brand step-up; lockups switch Compact→Standard), 768px (md), 1024px (lg, multi-column grids), 1280px (xl, widest card splits). The top menu row stays at the top on mobile and scrolls horizontally instead of wrapping.
 - Below 640px the brand subline and search label hide; all touch targets stay ≥32px height with horizontal scroll instead of truncation for ribbons/nav/table overflow.
 
 ## 6. Design System Notes for Stitch Generation
