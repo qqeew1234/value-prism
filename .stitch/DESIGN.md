@@ -181,7 +181,7 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
 
 ### Buttons
 - 8px radius (`rounded-lg`), 1px slate border on white/subtle fills for utility buttons (language, theme, search); primary actions use Prism Blue or Ink fills with white text.
-- Top menu items are 32px-high rounded-lg icon+label pills: inactive transparent with secondary ink (surface-hover on hover), active = Prism Blue Soft fill with blue semibold label — no underline, no elevation.
+- Top menu items are 32px-high rounded-lg icon+label pills at a uniform font weight (active state changes color/fill only, never weight, so neighbours never shift): inactive transparent with secondary ink (surface-hover on hover), active = Prism Blue Soft fill with blue label — no underline, no elevation.
 - Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip, bordered tier pill, and 36px locale/theme bordered buttons at every width). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
 - Transitions are color/opacity only (~150ms); no scale, bounce, or shadow play. `prefers-reduced-motion` collapses motion to near-zero.
 
@@ -195,7 +195,7 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
   a 56px row (common brand lockup at left; search, tier, locale and theme at right) over a 44px
   menu row with the six primary items (Pulse, Screener, Compare, ETFs, Wire, Status) as icon+label
   pills, horizontally scrollable on small screens. The active item fills Prism Blue Soft with a
-  blue semibold label on every route (Stock Workbench has no active item). The page title is a
+  blue label on every route (Stock Workbench has no active item), and `scrollbar-gutter: stable` keeps the centered column from shifting between pages. The page title is a
   screen-reader-only h1. There are no left rails, no bottom bars and no per-route headers.
 - The common brand lockup leads the global header: hub mark linking to `https://yunyun.page`, a
   1px CSS vertical divider (`currentColor` at 0.2 opacity), then the service prism + service name

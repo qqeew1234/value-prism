@@ -249,9 +249,7 @@ export function TopNav({ chrome }: TopNavProps) {
             to={to}
             end={end}
             title={label}
-            className={({ isActive }) =>
-              `inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] ${isActive ? 'font-semibold' : 'font-medium'}`
-            }
+            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={({ isActive }) =>
               isActive ? activeStyle : { color: 'var(--ink-secondary)' }
             }

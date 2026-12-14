@@ -176,6 +176,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     upsertMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description);
   }, [location.pathname, t]);
 
+  // Top-menu navigation always lands at the top of the new page.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
   const navItems = [
     { to: '/', label: t('nav.pulse'), icon: Activity, end: true },
     { to: '/screener', label: t('nav.screener'), icon: SlidersHorizontal, end: false },
