@@ -149,6 +149,46 @@ describe('6-Stage Daily Batch Sync Orchestrator', () => {
     expect(record.briefingsUpdated).toBe(1);
   });
 
+  it('isolates EDINET failures from SEC filings in the filings stage', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('edinet-fsa.go.jp')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      return new Response(
+        JSON.stringify({
+          filings: {
+            recent: {
+              accessionNumber: ['0001-26-0001'],
+              form: ['8-K'],
+              filingDate: ['2026-12-04'],
+              primaryDocDescription: ['HBM Supply Update'],
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const record = await runDailyUniverseSync({
+      env: {
+        EDINET_API_KEY: 'test-edinet-key',
+        SEC_EDGAR_USER_AGENT: 'ValuePrism/1.0 (test@valueprism.app)',
+      },
+      triggerSource: 'manual_api',
+      stages: ['filings'],
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      geminiClients: null,
+      cacheOverride: new InMemoryCacheStore(),
+    });
+
+    const filingsStage = record.stepSummary.find((s) => s.stage === 'filings');
+    expect(record.status).toBe('completed');
+    expect(filingsStage?.status).toBe('ok');
+    expect(record.filingsUpserted).toBeGreaterThanOrEqual(1);
+    expect(filingsStage?.detail).toContain('EDINET unavailable');
+  });
+
   it('runs credit-safe chunked Twelve Data sync with cursor advancement', async () => {
     const cache = new InMemoryCacheStore();
     const tdFetch = vi.fn(async () =>

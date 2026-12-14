@@ -734,15 +734,19 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
       }
 
       const newFilings: RegulatoryFiling[] = [];
+      // Fault isolation: an EDINET outage (e.g. HTTP 403 from Worker egress)
+      // must not abort the SEC EDGAR half of this stage.
+      let edinetError: string | null = null;
 
       if (options.env.EDINET_API_KEY) {
-        const today = new Date().toISOString().slice(0, 10);
-        const docs = await fetchJapanEdinetDocuments(
-          today,
-          options.env.EDINET_API_KEY,
-          new Set(xtksMap.keys()),
-          fetchImpl,
-        );
+        try {
+          const today = new Date().toISOString().slice(0, 10);
+          const docs = await fetchJapanEdinetDocuments(
+            today,
+            options.env.EDINET_API_KEY,
+            new Set(xtksMap.keys()),
+            fetchImpl,
+          );
         for (const doc of docs) {
           const match = xtksMap.get(doc.xtksTicker);
           if (!match) continue;
@@ -771,7 +775,10 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
             catalystTag: mapEdinetDocCodeToCatalyst(doc.docCode),
             aiSummary: `Japan FSA EDINET Doc ${doc.docCode} filed by ${doc.filerName}.`,
             aiProvenance: buildAiProvenance('gemini-3.5-flash-lite', [doc.sourceUrl]),
-          });
+            });
+          }
+        } catch (err) {
+          edinetError = err instanceof Error ? err.message : 'EDINET fetch failed';
         }
       }
 
@@ -815,7 +822,15 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
           stage: 'filings',
           status: 'ok',
           count: filingsUpserted,
-          detail: `Upserted ${filingsUpserted} primary regulatory filings`,
+          detail: `Upserted ${filingsUpserted} primary regulatory filings${edinetError ? ` (EDINET unavailable: ${edinetError})` : ''}`,
+          durationMs: Date.now() - t0,
+        });
+      } else if (edinetError) {
+        stepSummary.push({
+          stage: 'filings',
+          status: 'error',
+          count: 0,
+          detail: edinetError,
           durationMs: Date.now() - t0,
         });
       } else {

@@ -26,7 +26,7 @@ jobs:
   sync:
     name: Sequential Stage Sync → Worker /api/jobs/sync
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Run stage-by-stage sync against Cloudflare Worker
         env:
@@ -61,7 +61,7 @@ jobs:
               -X POST "${WORKER_URL}/api/jobs/sync" \
               -H "Content-Type: application/json" \
               -H "x-sync-token: ${SYNC_ADMIN_TOKEN}" \
-              --max-time 300 \
+              --max-time 900 \
               -d "$payload")
 
             echo "HTTP $http_code"
