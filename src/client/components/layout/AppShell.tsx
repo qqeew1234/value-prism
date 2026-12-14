@@ -242,14 +242,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <BrandLockup theme={theme} />
-          <div className="flex items-baseline gap-2.5 min-w-0">
-            <h1
-              className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
-              style={{ color: 'var(--ink-primary)' }}
-            >
-              {t('shell.pulseTitle')}
-            </h1>
-          </div>
+          <h1 className="sr-only">{t('shell.pulseTitle')}</h1>
         </div>
         <HeaderUtilities variant="pulse" chrome={chrome} />
       </div>

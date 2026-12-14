@@ -204,7 +204,7 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
   below 640px (28px logos, 16px divider, 16px name, 8px gaps); the whole lockup disables text
   selection and dragging. Header heights, padding, backgrounds and right-side utilities are
   unchanged per route:
-  - `/` Pulse — 56px header (brand lockup + 18px bold h1 page title; search, tier, locale and theme at right). No ribbon.
+  - `/` Pulse — 56px header (brand lockup only on the left — the page title is a screen-reader-only h1, never visible text; search, tier, locale and theme at right). No ribbon.
   - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (brand lockup + mono route pill; compact utilities with Languages icon).
   - `/compare` — ribbon + 64px header (brand lockup).
   - `/stocks/:id` — ribbon + 40px header (brand lockup).

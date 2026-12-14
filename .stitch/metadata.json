@@ -1,7 +1,7 @@
 {
   "projectId": "7216192704299864876",
   "title": "Value Prism",
-  "Last Sync Time": "2026-12-14T17:20:23Z",
+  "Last Sync Time": "2026-12-14T17:22:52Z",
   "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
   "projectType": "PROJECT_DESIGN",
   "source": {
@@ -85,6 +85,7 @@
     "2026-12-15 (sync 2026-12-14T16:48:36Z): re-applied from the Stitch zip export (body markup identical to the MCP downloads; the export's three *_2 folders are empty-export artifacts). Fixed the effective palettes the <html> inline vars actually produce: Screener/Compare/Stocks light = zinc canvas #F9F9FA + charcoal accent #18181B with slate inks kept, dark functional colors #4ADE80/#F87171/#FBBF24; scoped all light [data-shell] overrides behind [data-theme=\"light\"] (unscoped, they overrode inherited dark vars and broke dark mode). Content fixes to match screen markup: factor percentile bars + radar monochrome (#18181B; inverted in dark), ETF-detail sector bars var(--accent-charcoal) and country bars #3F3F46/#A1A1AA with charcoal header icons. Verified with Playwright screenshots (desktop light/dark + mobile) against the zip screen.png files.",
     "2026-12-15 (sync 2026-12-14T17:00:05Z): header brand lockups aligned to the common lockup spec (hub/service 1:1 attrs+CSS, CSS divider, drag/select prevention, Standard/Compact presets; wordmark-only headers linkified to /). Then, per user request, all left-side navigation moved to the top: rail/fixed/sticky side rails and mobile bottom bars removed, replaced by a unified 44px top menu row under each header (sticky with the header, horizontal scroll on mobile); Pulse locale/theme now always in the header. Route palettes, header forms, ribbons and page content unchanged.",
     "2026-12-15 (sync 2026-12-14T17:05:29Z): restoring the brand icons lost when the rails were removed — the common lockup (hub link + CSS divider + service prism/name home link, Standard/Compact presets) now leads every route header: Pulse (lockup + h1 page title), Screener (lockup + route pill), ETF detail (lockup + inline ribbon), Wire (lockup + /wire pill + ribbon), Sync (lockup + /sync + xs ribbon, mobile and desktop). Header heights, padding, backgrounds, ribbons and right-side utilities unchanged.",
-    "2026-12-15 (sync 2026-12-14T17:20:23Z): removed the 'Developed Value Terminal' subline from under the service name in the common lockup (per user correction — the legacy two-line wordmark was carried over unintentionally when the lockup was restored to every header). Lockup is now single-line: hub mark, CSS divider, service prism + 'Value Prism' in one home link."
+    "2026-12-15 (sync 2026-12-14T17:20:23Z): removed the 'Developed Value Terminal' subline from under the service name in the common lockup (per user correction — the legacy two-line wordmark was carried over unintentionally when the lockup was restored to every header). Lockup is now single-line: hub mark, CSS divider, service prism + 'Value Prism' in one home link.",
+    "2026-12-15 (sync 2026-12-14T17:22:52Z): removed the visible 'Global Value Pulse' h1 next to the Pulse header lockup (per user correction); the title remains only as an sr-only h1 for semantics/SEO. Top menu's Pulse item and all other routes unchanged."
   ]
 }

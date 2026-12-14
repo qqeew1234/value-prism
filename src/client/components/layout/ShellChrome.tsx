@@ -106,7 +106,7 @@ export function HubMark({
 /** Dual-logo lockup used by the compare/stocks/etfs headers in Stitch. */
 export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
   return (
-    <div className="flex items-center gap-2 sm:gap-3 shrink-0 select-none [-webkit-user-drag:none]">
+    <div className="flex items-center gap-2 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]">
       <a
         href="https://yunyun.page"
         aria-label="윤윤 서비스 허브로 이동"
@@ -127,11 +127,11 @@ export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
       <Link
         to="/"
         draggable={false}
-        className="flex items-center gap-2 sm:gap-3 shrink-0 select-none [-webkit-user-drag:none]"
+        className="flex items-center gap-2 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]"
       >
         <PrismMarkBlue className="block w-7 h-7 sm:w-8 sm:h-8 shrink-0 select-none [-webkit-user-drag:none]" />
         <span
-          className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap"
+          className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
           style={{ color: 'var(--ink-primary)' }}
         >
           Value Prism
