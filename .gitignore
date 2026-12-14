@@ -18,6 +18,7 @@ test-results/
 
 # Stitch handoff snapshots (DESIGN.md + metadata.json are tracked; HTML lives in Stitch)
 .stitch/*.html
+.stitch/compare/
 
 # OS & Editor
 .DS_Store
