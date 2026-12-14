@@ -1,4 +1,5 @@
 import { useI18n } from '@/client/lib/i18n';
+import { useTheme } from '@/client/lib/theme';
 import type { FactorPercentileProfile, Security } from '@/shared/types';
 
 interface FactorRadarCardProps {
@@ -8,6 +9,13 @@ interface FactorRadarCardProps {
 
 export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCardProps) {
   const { t } = useI18n();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
+  // Stitch screens render every percentile bar and the radar polygon in
+  // monochrome ink (#18181B in light; inverted to zinc-100 in dark).
+  const barColor = isDark ? '#F4F4F5' : '#18181B';
+  const radarFill = isDark ? 'rgba(244,244,245,0.12)' : 'rgba(24,24,27,0.12)';
+  const radarStroke = isDark ? '#F4F4F5' : '#18181B';
 
   if (!factorPercentiles) return null;
 
@@ -55,8 +63,8 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
             ))}
             <polygon
               points={polygon}
-              fill="var(--accent-blue-soft)"
-              stroke="var(--accent-blue)"
+              fill={radarFill}
+              stroke={radarStroke}
               strokeWidth="2"
             />
             {axes.map((a, i) => {
@@ -100,7 +108,7 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
                   className="h-full rounded-full"
                   style={{
                     width: `${axis.val}%`,
-                    background: axis.val >= 70 ? 'var(--positive)' : axis.val >= 40 ? 'var(--accent-blue)' : 'var(--warning)',
+                    background: barColor,
                   }}
                 />
               </div>

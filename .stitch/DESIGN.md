@@ -145,7 +145,7 @@ the icon rails), signalling the core metaphor: one undervalued name refracted in
 - **Mist Subtle** — `#F1F5F9` — inset panels, skeleton loaders, chip wells, subtle row fills.
 - **Hover Slate** — `#E2E8F0` — hover fills and the subtle border step.
 - **Hairline Border** — `#CBD5E1` — default 1px card/header borders; `#E2E8F0` is the lighter subtle divider.
-- **Dark Terminal Canvas / Surface** (dark variant) — `#09090B` / `#111114`, hover `#27272A`, borders `#27272A` / `#27272A`. The `/etfs`, `/etfs/:ticker`, `/wire` and `/sync` screens use their own zinc light palettes (`#FAFAFA`/`#F9F9FA` canvas, zinc inks, charcoal accents) in both themes; all other routes keep the slate light palette above.
+- **Dark Terminal Canvas / Surface** (dark variant) — `#09090B` / `#111114`, hover `#27272A`, borders `#27272A` / `#27272A`. Light-mode routing matters: Pulse keeps the slate palette above, while Screener/Compare/Stock Workbench switch only the canvas (`#F9F9FA`), hairlines (`#E4E4E7`) and accent (`#18181B` charcoal replacing Prism Blue, soft `#F4F4F5`) to zinc — slate inks stay — and `/etfs`, `/etfs/:ticker`, `/wire` and `/sync` use their full zinc light palettes (zinc inks included). In dark mode every route is zinc, with Screener/Compare/Stock Workbench/ETFs keeping functional colors `#4ADE80` / `#F87171` / `#FBBF24` and the lighter card shadow.
 
 ### Accent & Interactive
 - **Prism Blue** — `#1D4ED8` — primary interactive color: active nav, links, focus rings, positives-in-context, ticker symbols.
