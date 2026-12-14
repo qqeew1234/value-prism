@@ -128,12 +128,14 @@ is a printed financial broadsheet crossed with an instrument panel — quiet, fa
 color spent only where it carries meaning: prism blue for navigation and links, indigo reserved
 exclusively for AI-generated content, green/red strictly for signed market movement.
 
-Density is deliberately high but disciplined, never cramped: a 64px left icon rail carries primary
-navigation beside a compact 56px sticky utility header, the content column caps at 1560px, and
+Density is deliberately high but disciplined, never cramped: every route keeps the shell from its
+own Stitch screen — Pulse and the slim-rail routes (ETF detail, Wire, Sync) use a sticky left icon
+rail, while Screener, Compare, Stock Workbench and ETFs use a fixed icon rail beside a standalone
+40px anchor-ETF ribbon and their own header heights — the content column caps at 1560px, and
 cards use a flat 1px shadow so hundreds of numbers can sit side by side without visual noise. A one-click dark terminal variant keeps
-the same structure on deep navy (`#0B111A` canvas, `#131C2B` surface) with lightened blue/indigo
-accents. The brand mark is a faceted prism diamond in deep navy to bright blue, signalling the core
-metaphor: one undervalued name refracted into four value spectra.
+the same structure on neutral zinc (`#09090B` canvas, `#111114` surface) with lightened blue/indigo
+accents. The brand mark is a faceted prism diamond in deep navy to bright blue (monochrome zinc on
+the icon rails), signalling the core metaphor: one undervalued name refracted into four value spectra.
 
 ## 2. Color Palette & Roles
 
@@ -143,7 +145,7 @@ metaphor: one undervalued name refracted into four value spectra.
 - **Mist Subtle** — `#F1F5F9` — inset panels, skeleton loaders, chip wells, subtle row fills.
 - **Hover Slate** — `#E2E8F0` — hover fills and the subtle border step.
 - **Hairline Border** — `#CBD5E1` — default 1px card/header borders; `#E2E8F0` is the lighter subtle divider.
-- **Dark Terminal Canvas / Surface** (dark variant) — `#0B111A` / `#131C2B`, hover `#1A2639`, borders `#2D3D55` / `#1E293B`.
+- **Dark Terminal Canvas / Surface** (dark variant) — `#09090B` / `#111114`, hover `#27272A`, borders `#27272A` / `#27272A`. The `/etfs`, `/etfs/:ticker`, `/wire` and `/sync` screens use their own zinc light palettes (`#FAFAFA`/`#F9F9FA` canvas, zinc inks, charcoal accents) in both themes; all other routes keep the slate light palette above.
 
 ### Accent & Interactive
 - **Prism Blue** — `#1D4ED8` — primary interactive color: active nav, links, focus rings, positives-in-context, ticker symbols.
@@ -156,7 +158,7 @@ metaphor: one undervalued name refracted into four value spectra.
 - **Ink Primary** — `#0F172A` — headings, prices, ticker symbols.
 - **Ink Secondary** — `#334155` — body copy, inactive nav, table body.
 - **Ink Muted** — `#475569` — captions, timestamps, ribbon labels, footnotes, meta lines.
-- Dark variant inks: `#F1F5F9` / `#CBD5E1` / `#94A3B8`; accents lighten to `#60A5FA` (blue) and `#818CF8` (indigo).
+- Dark variant inks: `#F4F4F5` / `#D4D4D8` / `#A1A1AA`; accents lighten to `#60A5FA` (blue) and `#818CF8` (indigo); functional colors lighten to `#22C55E` / `#EF4444` / `#F59E0B`.
 
 ### Functional States
 - **Positive Green** — `#15803D` text on `#DCFCE7` soft fill (`#166534` ink) — gains, strengthening thesis.
@@ -180,8 +182,8 @@ metaphor: one undervalued name refracted into four value spectra.
 
 ### Buttons
 - 8px radius (`rounded-lg`), 1px slate border on white/subtle fills for utility buttons (language, theme, search); primary actions use Prism Blue or Ink fills with white text.
-- Rail nav items are 44px rounded-xl icon+label buttons: inactive transparent with secondary ink (surface-hover on hover), active fills Prism Blue Soft with blue semibold label — no underline, no elevation.
-- Header utilities are compact (px-3 py-1.5 search pill with a bordered `Ctrl K` kbd chip, bordered tier pill; locale/theme are 40×36px bordered buttons at the rail foot, repeated icon-only in the mobile header). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
+- Rail nav items differ per shell: Pulse uses 44px rounded-xl icon+label buttons (active = Prism Blue Soft fill + blue semibold 9px label); the icon rails use 36–40px icon-only buttons with charcoal active fills (`#18181B` or `var(--accent-charcoal)`) — no underline, no elevation.
+- Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip; tier pill bordered on Pulse, borderless on the compact/lockup headers; locale/theme are bordered buttons — 32px on compact headers, 36px on lockup headers, and at the Pulse rail foot on desktop). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
 - Transitions are color/opacity only (~150ms); no scale, bounce, or shadow play. `prefers-reduced-motion` collapses motion to near-zero.
 
 ### Cards & Data Containers
@@ -190,8 +192,17 @@ metaphor: one undervalued name refracted into four value spectra.
 - Tables are borderless-row style: hairline row dividers in subtle slate, mono numerals right-aligned, sticky minimal headers in 11px uppercase muted ink.
 
 ### Navigation
-- Command-center chrome: (1) 64px left icon rail (`hidden md:flex`, sticky full-height, `border-r`): prism mark + hub icon at top, six 44px nav items (Lucide icon over a 9px label) in the middle, `EN`/`KO` and theme buttons at the bottom; (2) compact 56px sticky blurred header in the right column — on `/` an 18px bold page h1 + muted "Value Prism · Developed Value Terminal" subline, on other routes the bold wordmark + mono route pill (e.g. `/wire`), with search, tier, and mobile-only locale/theme controls at right; (3) text-only mobile nav strip below 768px with horizontal scroll. There is no ticker ribbon; anchor-ETF breadth lives in the Pulse KPI strip.
-- Active nav = Prism Blue Soft rounded-xl fill + blue semibold 9px label + 20px Lucide icon (inactive items use secondary ink and a surface-hover fill). Brand lockup: 32px prism mark in the rail (28px in the mobile header).
+- Per-route chrome (each route reproduces its own Stitch screen's shell):
+  - `/` Pulse — 64px sticky labeled rail (prism + hub at top, six 44px icon+9px-label items, `EN`/`KO` + theme at the foot) beside a 56px sticky header (18px bold h1 + muted subline; search + tier at right). No ribbon.
+  - `/screener` — fixed 56px icon rail (36px items, charcoal active) + 40px standalone anchor-ETF ribbon + 48px header (bold wordmark + mono route pill; compact utilities with Languages icon).
+  - `/compare` — fixed 64px icon rail (40px items) + ribbon + 64px dual-logo lockup header (hub mark, divider, prism, two-line wordmark).
+  - `/stocks/:id` — fixed 56px icon rail (36px items, no active item) + ribbon + 40px lockup header; mobile keeps the in-header text nav strip above the bottom rail bar.
+  - `/etfs` — fixed 56px charcoal rail (`#18181B` background, zinc icons) + ribbon + 48px lockup header; mobile keeps the text strip above the charcoal bottom bar.
+  - `/etfs/:ticker` — sticky 56px slim rail (40px items, charcoal active, hub at rail foot) + 48px header whose left side is the anchor-ETF ribbon inline (P/E at xl only).
+  - `/wire` — sticky 56px slim rail + 48px header (wordmark + `/wire` pill; ribbon inline at xl without P/E).
+  - `/sync` — sticky 64px slim rail (40px items, 20px icons) + 48px header (mobile wordmark / desktop wordmark + `/sync`; xs ribbon inline).
+  Mobile navigation per route: Pulse/ETF-detail/Sync use a labeled fixed bottom nav, Wire a fixed icon-only bottom bar, Screener/Compare/Stocks/ETFs transform their fixed rail into a bottom bar (Stocks and ETFs also keep the in-header strip). Pulse additionally keeps mobile locale/theme buttons in its header so both controls stay reachable without the rail.
+- Active nav: Prism Blue Soft fill on Pulse; charcoal fills (`#18181B` / `var(--accent-charcoal)` / `#27272A` on the charcoal rail) everywhere else. Brand marks: blue prism on Pulse and in lockups, monochrome zinc prism on the icon rails, light-on-dark prism on the charcoal ETFs rail.
 - A slim compliance footer closes every page (mt-6, py-4): service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
 
 ### Inputs & Forms
@@ -208,7 +219,7 @@ metaphor: one undervalued name refracted into four value spectra.
 ## 5. Layout Principles
 
 ### Grid & Structure
-- Max content width 1560px, centered, with 16px mobile / 24px (`sm:px-6`) desktop gutters; main column padding 20px vertical (`py-5`).
+- Max content width 1560px, centered, with 16px mobile / 24px (`sm:px-6`) desktop gutters; main column padding is 20px vertical (`py-5`) on Pulse and ETF detail, 24px (`py-6`) on every other route.
 - Desktop-first 12-column card grids collapsing at 1280px (xl), 1024px (lg), 768px (md) to stacked full-width cards; tables scroll horizontally inside their card on small screens rather than reflowing.
 - Page vertical rhythm: header blocks (eyebrow + 24px title + muted subtitle) then 16-24px between card rows.
 
@@ -227,10 +238,10 @@ metaphor: one undervalued name refracted into four value spectra.
 ## 6. Design System Notes for Stitch Generation
 
 ### Language to Use
-Light institutional editorial finance terminal; slate-paper canvas, white hairline cards, prism-blue interactive accent, indigo reserved for AI content, JetBrains Mono tabular numerals, dense-but-calm instrument-panel density, printed-broadsheet restraint. Dark variant: deep-navy terminal with the same structure.
+Light institutional editorial finance terminal; slate-paper canvas, white hairline cards, prism-blue interactive accent, indigo reserved for AI content, JetBrains Mono tabular numerals, dense-but-calm instrument-panel density, printed-broadsheet restraint. Dark variant: neutral-zinc terminal with the same structure.
 
 ### Color References
-Slate Paper `#F8FAFC` canvas; Terminal White `#FFFFFF` surfaces; Mist `#F1F5F9`; Hairline `#CBD5E1`; Ink `#0F172A` / Secondary `#334155` / Muted `#475569`; Prism Blue `#1D4ED8` (soft `#EFF6FF`/`#BFDBFE`); AI Indigo `#4338CA` (soft `#EEF2FF`/`#C7D2FE`); Positive `#15803D`/`#DCFCE7`; Negative `#B91C1C`/`#FEE2E2`; Warning `#B45309`/`#FEF3C7`. Dark: canvas `#0B111A`, surface `#131C2B`, blue `#60A5FA`, indigo `#818CF8`.
+Slate Paper `#F8FAFC` canvas; Terminal White `#FFFFFF` surfaces; Mist `#F1F5F9`; Hairline `#CBD5E1`; Ink `#0F172A` / Secondary `#334155` / Muted `#475569`; Prism Blue `#1D4ED8` (soft `#EFF6FF`/`#BFDBFE`); AI Indigo `#4338CA` (soft `#EEF2FF`/`#C7D2FE`); Positive `#15803D`/`#DCFCE7`; Negative `#B91C1C`/`#FEE2E2`; Warning `#B45309`/`#FEF3C7`. Dark (zinc): canvas `#09090B`, surface `#111114`, blue `#60A5FA`, indigo `#818CF8`, positive `#22C55E`, negative `#EF4444`, warning `#F59E0B`.
 
 ### Component Prompts
 - "Sticky terminal header: 40px ETF ticker ribbon in mono slate above a 64px white header with prism-diamond logo, icon nav pills (active = pale blue fill), Ctrl-K search pill, EN/KO and theme buttons; 12px radius white cards with hairline borders below."

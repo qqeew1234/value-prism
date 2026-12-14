@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ScreenerRow } from '@/worker/db/repository';
 import { useI18n } from '@/client/lib/i18n';
+import { useTheme } from '@/client/lib/theme';
 import { formatPct } from '@/shared/currency';
 
 type GroupMode = 'region' | 'gicsSector';
@@ -11,10 +12,32 @@ interface ValueTreemapProps {
   securities: ScreenerRow[];
 }
 
-function getTileColors(row: ScreenerRow, metric: ColorMetric): { bg: string; border: string; ink: string; sub: string } {
+interface TileColors {
+  bg: string;
+  border: string;
+  ink: string;
+  sub: string;
+  metric?: string;
+}
+
+function getTileColors(row: ScreenerRow, metric: ColorMetric, isDark: boolean): TileColors {
   if (metric === 'dayChangePct') {
     // Three saturation bands per side so outsized movers are obvious at a glance;
-    // the strongest band switches to white ink for contrast.
+    // the strongest band switches to white ink for contrast. Dark bands match
+    // the Stitch Pulse dark screen (translucent zinc greens/reds).
+    if (isDark) {
+      if (row.dayChangePct >= 2)
+        return { bg: 'rgba(21,128,61,0.85)', border: 'rgba(34,197,94,0.5)', ink: '#FFFFFF', sub: 'rgba(255,255,255,0.85)', metric: '#FFFFFF' };
+      if (row.dayChangePct >= 0.5)
+        return { bg: 'rgba(20,83,45,0.45)', border: 'rgba(34,197,94,0.35)', ink: '#86EFAC', sub: '#BBF7D0', metric: '#4ADE80' };
+      if (row.dayChangePct > 0)
+        return { bg: 'rgba(20,83,45,0.25)', border: 'rgba(34,197,94,0.25)', ink: '#86EFAC', sub: '#4ADE80', metric: '#4ADE80' };
+      if (row.dayChangePct <= -2)
+        return { bg: 'rgba(185,28,28,0.85)', border: 'rgba(239,68,68,0.5)', ink: '#FFFFFF', sub: 'rgba(255,255,255,0.85)', metric: '#FFFFFF' };
+      if (row.dayChangePct <= -0.8)
+        return { bg: 'rgba(127,29,29,0.45)', border: 'rgba(239,68,68,0.35)', ink: '#FCA5A5', sub: '#F87171', metric: '#F87171' };
+      return { bg: 'rgba(127,29,29,0.25)', border: 'rgba(239,68,68,0.25)', ink: '#FCA5A5', sub: '#F87171', metric: '#F87171' };
+    }
     if (row.dayChangePct >= 2) return { bg: '#15803D', border: '#14532D', ink: '#FFFFFF', sub: 'rgba(255,255,255,0.85)' };
     if (row.dayChangePct >= 0.5) return { bg: '#86EFAC', border: '#4ADE80', ink: '#14532D', sub: '#166534' };
     if (row.dayChangePct > 0) return { bg: '#F0FDF4', border: '#BBF7D0', ink: '#166534', sub: '#15803D' };
@@ -35,6 +58,8 @@ function getTileColors(row: ScreenerRow, metric: ColorMetric): { bg: string; bor
 
 export function ValueTreemap({ securities }: ValueTreemapProps) {
   const { t } = useI18n();
+  const { theme } = useTheme();
+  const isDark = theme === 'dark';
   const navigate = useNavigate();
   const [groupBy, setGroupBy] = useState<GroupMode>('region');
   const [metric, setMetric] = useState<ColorMetric>('dayChangePct');
@@ -147,7 +172,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
               </div>
               <div className="flex flex-wrap gap-2">
                 {items.map((row) => {
-                  const colors = getTileColors(row, metric);
+                  const colors = getTileColors(row, metric, isDark);
                   const flexGrow = Math.max(1, Math.round(Math.sqrt(row.marketCapUsdBillions)));
                   const flexBasisPx = Math.max(118, Math.min(220, Math.round(row.marketCapUsdBillions * 0.45)));
                   // Small tiles drop the truncating company name and ETF count;
@@ -181,7 +206,11 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                         <span
                           className="text-[11px] font-semibold px-1.5 py-0.5 rounded"
                           style={{
-                            background: colors.ink === '#FFFFFF' ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.7)',
+                            background: isDark
+                              ? 'rgba(0,0,0,0.35)'
+                              : colors.ink === '#FFFFFF'
+                                ? 'rgba(0,0,0,0.25)'
+                                : 'rgba(255,255,255,0.7)',
                             color: colors.ink,
                           }}
                         >
@@ -193,7 +222,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                           {row.name}
                         </div>
                       )}
-                      <div className={`flex items-center justify-between text-sm font-mono-num font-extrabold tabular-nums${compact ? ' mt-1' : ' mt-1.5'}`} style={{ color: colors.ink }}>
+                      <div className={`flex items-center justify-between text-sm font-mono-num font-extrabold tabular-nums${compact ? ' mt-1' : ' mt-1.5'}`} style={{ color: colors.metric ?? colors.ink }}>
                         <span>{metricText}</span>
                         {!compact && <span className="text-[11px] font-medium opacity-80 tabular-nums">{row.etfOverlapCount} ETFs</span>}
                       </div>

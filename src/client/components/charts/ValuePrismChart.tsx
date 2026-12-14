@@ -94,7 +94,7 @@ export function ValuePrismChart({
       width: el.clientWidth,
       height: 360,
       layout: {
-        background: { type: ColorType.Solid, color: isDark ? '#131C2B' : '#FFFFFF' },
+        background: { type: ColorType.Solid, color: isDark ? '#111114' : '#FFFFFF' },
         textColor: isDark ? '#CBD5E1' : '#334155',
         fontFamily: "'JetBrains Mono', monospace",
         fontSize: 12,

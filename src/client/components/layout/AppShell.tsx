@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
@@ -7,11 +7,7 @@ import {
   Layers,
   Newspaper,
   RefreshCw,
-  Search,
-  Sun,
-  Moon,
   ExternalLink,
-  UserCheck,
 } from 'lucide-react';
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
@@ -23,17 +19,82 @@ import {
 } from '@/shared/compliance';
 import { QuickSearchModal } from './QuickSearchModal';
 import { useQuickSearch } from './useQuickSearch';
+import { AnchorRibbon } from './AnchorRibbon';
+import {
+  BottomNav,
+  FixedRail,
+  HeaderUtilities,
+  LockupHeader,
+  PrismMarkBlue,
+  PulseRail,
+  RibbonHeader,
+  StickyRail,
+  SyncHeader,
+  WireHeader,
+  WordmarkHeader,
+  type ShellChromeState,
+} from './ShellChrome';
 
-/** Faceted prism brand mark (deep navy core refracting to prism blue). */
-function PrismMark({ className }: { className: string }) {
+/**
+ * Per-route shells from the Stitch screens (project 7216192704299864876,
+ * Command Center redesign). Each route keeps its own screen's shell:
+ * pulse = w-16 labeled rail + h-14 header; screener/compare/stocks/etfs =
+ * fixed icon rail + standalone ribbon + their own header heights; etf-detail/
+ * wire/sync = sticky slim rails with in-header ribbons. Palette overrides
+ * live in index.css under [data-shell="…"].
+ */
+type ShellVariant =
+  | 'pulse'
+  | 'screener'
+  | 'compare'
+  | 'stocks'
+  | 'etfs'
+  | 'etf-detail'
+  | 'wire'
+  | 'sync';
+
+function shellVariantFor(path: string): ShellVariant {
+  if (path === '/') return 'pulse';
+  if (path === '/screener') return 'screener';
+  if (path === '/compare') return 'compare';
+  if (path.startsWith('/stocks/')) return 'stocks';
+  if (path === '/etfs') return 'etfs';
+  if (path.startsWith('/etfs/')) return 'etf-detail';
+  if (path === '/wire') return 'wire';
+  if (path === '/sync') return 'sync';
+  return 'pulse';
+}
+
+function ComplianceFooter() {
   return (
-    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" className={className}>
-      <path d="M16 3L28 14L16 29L4 14L16 3Z" fill="#1E3A8A" />
-      <path d="M16 3L28 14H16V3Z" fill="#60A5FA" />
-      <path d="M16 3L4 14H16V3Z" fill="#3B82F6" />
-      <path d="M16 14H28L16 29V14Z" fill="#2563EB" />
-      <path d="M16 14H4L16 29V14Z" fill="#1D4ED8" />
-    </svg>
+    <footer
+      className="border-t mt-6 py-4 text-xs"
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
+    >
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
+            Value Prism · Cloudflare Workers + D1 + KV · Strict 23 Developed Markets Allowlist
+          </span>
+          <div className="flex flex-wrap items-center gap-4">
+            <a
+              href={TRADINGVIEW_ATTRIBUTION_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:underline"
+              style={{ color: 'var(--accent-blue)' }}
+            >
+              Charts powered by TradingView Lightweight Charts™ v5
+              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+            </a>
+            <span>FX Reference: Frankfurter API v2 (ECB)</span>
+            <span>Filings: SEC EDGAR · Japan FSA EDINET v2</span>
+          </div>
+        </div>
+        <p className="leading-relaxed">{UNIVERSE_ATTRIBUTION_NOTICE}</p>
+        <p className="leading-relaxed">{PUBLISHER_EXCLUSION_DISCLAIMER}</p>
+      </div>
+    </footer>
   );
 }
 
@@ -140,292 +201,185 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: '/sync', label: t('nav.syncStatus'), icon: RefreshCw, end: false },
   ];
 
+  const cycleTier = () => {
+    if (!authenticated) {
+      void signInAsTier('free');
+    } else if (user?.tier === 'free') {
+      void signInAsTier('pro');
+    } else {
+      void signOut();
+    }
+  };
+
+  const chrome: ShellChromeState = {
+    theme,
+    locale,
+    navItems,
+    onOpenSearch: () => quickSearch.setSearchOpen(true),
+    searchTriggerRef: quickSearch.searchTriggerRef,
+    onCycleTier: cycleTier,
+    searchLabel: t('nav.searchTrigger'),
+    tierLabel: !authenticated ? 'Guest' : user?.tier === 'pro' ? 'Pro (50/d)' : 'Free (5/d)',
+    tierActive: authenticated,
+    onToggleLocale: toggleLocale,
+    onToggleTheme: toggleTheme,
+  };
+
   const path = location.pathname;
-  const isHome = path === '/';
+  const variant = shellVariantFor(path);
+  const shellStyle = { background: 'var(--bg-canvas)', color: 'var(--ink-primary)' } as const;
+
+  const authBanner = authError ? (
+    <div
+      role="alert"
+      className="max-w-[1560px] w-full mx-auto px-4 sm:px-6 pt-3 text-xs font-medium"
+      style={{ color: 'var(--negative-ink)' }}
+    >
+      {authError}
+    </div>
+  ) : null;
+
+  const pulseHeader = (
+    <header
+      className="sticky top-0 z-30 border-b backdrop-blur-sm"
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+    >
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex md:hidden items-center gap-2 shrink-0">
+            <PrismMarkBlue className="block w-6 h-6 shrink-0" />
+          </div>
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1
+              className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
+              style={{ color: 'var(--ink-primary)' }}
+            >
+              {t('shell.pulseTitle')}
+            </h1>
+            <span
+              className="hidden sm:inline text-xs font-medium whitespace-nowrap"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              Value Prism · Developed Value Terminal
+            </span>
+          </div>
+        </div>
+        <HeaderUtilities variant="pulse" chrome={chrome} />
+      </div>
+    </header>
+  );
+
+  let shell: ReactNode;
+  switch (variant) {
+    case 'screener':
+      shell = (
+        <div data-shell="screener" className="min-h-screen flex flex-col md:pl-14 pb-16 md:pb-0" style={shellStyle}>
+          <FixedRail variant="screener" chrome={chrome} />
+          <AnchorRibbon variant="standalone" />
+          <WordmarkHeader chrome={chrome} pillText={t('nav.screener')} />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
+        </div>
+      );
+      break;
+    case 'compare':
+      shell = (
+        <div data-shell="compare" className="min-h-screen flex flex-col md:pl-16 pb-14 md:pb-0" style={shellStyle}>
+          <FixedRail variant="compare" chrome={chrome} />
+          <AnchorRibbon variant="standalone" />
+          <LockupHeader chrome={chrome} heightClass="h-16" showStrip={false} />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
+        </div>
+      );
+      break;
+    case 'stocks':
+      shell = (
+        <div data-shell="stocks" className="min-h-screen flex flex-col md:pl-14 pb-14 md:pb-0" style={shellStyle}>
+          <FixedRail variant="stocks" chrome={chrome} />
+          <AnchorRibbon variant="standalone" />
+          <LockupHeader chrome={chrome} heightClass="h-10" showStrip />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
+        </div>
+      );
+      break;
+    case 'etfs':
+      shell = (
+        <div data-shell="etfs" className="min-h-screen flex flex-col md:pl-14 pb-16 md:pb-0" style={shellStyle}>
+          <FixedRail variant="etfs" chrome={chrome} />
+          <AnchorRibbon variant="standalone" />
+          <LockupHeader chrome={chrome} heightClass="h-12" showStrip />
+          {authBanner}
+          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          <ComplianceFooter />
+        </div>
+      );
+      break;
+    case 'etf-detail':
+      shell = (
+        <div data-shell="etf-detail" className="min-h-screen flex" style={shellStyle}>
+          <StickyRail variant="etf-detail" chrome={chrome} />
+          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
+            <RibbonHeader chrome={chrome} />
+            {authBanner}
+            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+            <ComplianceFooter />
+          </div>
+          <BottomNav variant="etf-detail" chrome={chrome} />
+        </div>
+      );
+      break;
+    case 'wire':
+      shell = (
+        <div data-shell="wire" className="min-h-screen flex" style={shellStyle}>
+          <StickyRail variant="wire" chrome={chrome} />
+          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
+            <WireHeader chrome={chrome} />
+            {authBanner}
+            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+            <ComplianceFooter />
+          </div>
+          <BottomNav variant="wire" chrome={chrome} />
+        </div>
+      );
+      break;
+    case 'sync':
+      shell = (
+        <div data-shell="sync" className="min-h-screen flex" style={shellStyle}>
+          <StickyRail variant="sync" chrome={chrome} />
+          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
+            <SyncHeader chrome={chrome} />
+            {authBanner}
+            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+            <ComplianceFooter />
+          </div>
+          <BottomNav variant="sync" chrome={chrome} />
+        </div>
+      );
+      break;
+    default:
+      shell = (
+        <div data-shell="pulse" className="min-h-screen flex" style={shellStyle}>
+          <PulseRail chrome={chrome} />
+          <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
+            {pulseHeader}
+            {authBanner}
+            <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+            <ComplianceFooter />
+          </div>
+          <BottomNav variant="pulse" chrome={chrome} />
+        </div>
+      );
+  }
 
   return (
-    <div className="min-h-screen flex" style={{ background: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}>
-      {/* Left Vertical Icon Rail (~64px wide, Stitch "Command Center" shell).
-          Brand at top, primary navigation in the middle, locale/theme at the
-          bottom. Hidden below md — the compact header + mobile nav strip
-          carry navigation there instead. */}
-      <aside
-        aria-label="Primary rail navigation"
-        className="hidden md:flex flex-col items-center justify-between w-16 shrink-0 sticky top-0 h-screen border-r py-4 z-40 select-none"
-        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-      >
-        <div className="flex flex-col items-center gap-3">
-          <Link
-            to="/"
-            aria-label="Value Prism Home"
-            title="Value Prism — Developed Value Terminal"
-            className="flex items-center justify-center w-10 h-10 rounded-xl hover:opacity-90 transition-opacity"
-          >
-            <PrismMark className="w-8 h-8 shrink-0" />
-          </Link>
-          <a
-            href="https://yunyun.page"
-            aria-label="윤윤 서비스 허브로 이동"
-            title="윤윤 서비스 허브"
-            draggable={false}
-            className="inline-flex items-center justify-center w-7 h-7 rounded-md opacity-[0.78] hover:opacity-100 transition-opacity"
-          >
-            <img
-              src={theme === 'dark' ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'}
-              alt=""
-              width="24"
-              height="24"
-              draggable={false}
-              className="block w-6 h-6 rounded select-none [-webkit-user-drag:none]"
-            />
-          </a>
-        </div>
-
-        <nav aria-label="Main navigation" className="flex flex-col items-center gap-2">
-          {navItems.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              title={label}
-              className={({ isActive }) =>
-                `flex flex-col items-center justify-center w-11 h-11 rounded-xl transition-colors hover:bg-[var(--bg-surface-hover)] ${
-                  isActive ? 'font-semibold' : 'font-medium'
-                }`
-              }
-              style={({ isActive }) => ({
-                background: isActive ? 'var(--accent-blue-soft)' : 'transparent',
-                color: isActive ? 'var(--accent-blue)' : 'var(--ink-secondary)',
-              })}
-            >
-              <Icon className="w-5 h-5" aria-hidden="true" />
-              <span className="text-[9px] mt-0.5 leading-none">{label}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleLocale}
-            aria-label="Toggle UI language between English and Korean"
-            title="Toggle UI language between English and Korean"
-            className="inline-flex items-center justify-center w-10 h-9 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--ink-secondary)',
-            }}
-          >
-            <span>{locale === 'en' ? 'EN' : 'KO'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-            className="inline-flex items-center justify-center w-10 h-9 rounded-lg border cursor-pointer transition-colors"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--ink-secondary)',
-            }}
-          >
-            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Right Shell */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Compact Top Utility Bar */}
-        <header
-          className="sticky top-0 z-30 border-b backdrop-blur-sm"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-        >
-          <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex md:hidden items-center gap-2 shrink-0">
-                <PrismMark className="w-7 h-7 shrink-0" />
-              </div>
-              {isHome ? (
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h1
-                    className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
-                    style={{ color: 'var(--ink-primary)' }}
-                  >
-                    {t('shell.pulseTitle')}
-                  </h1>
-                  <span
-                    className="hidden sm:inline text-xs font-medium whitespace-nowrap"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    Value Prism · Developed Value Terminal
-                  </span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
-                    style={{ color: 'var(--ink-primary)' }}
-                  >
-                    Value Prism
-                  </span>
-                  <span
-                    className="hidden sm:inline text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold whitespace-nowrap"
-                    style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}
-                  >
-                    {path}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                ref={quickSearch.searchTriggerRef}
-                type="button"
-                aria-haspopup="dialog"
-                onClick={() => quickSearch.setSearchOpen(true)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
-                style={{
-                  background: 'var(--bg-surface-subtle)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--ink-secondary)',
-                }}
-                aria-label="Open quick equity search"
-              >
-                <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline whitespace-nowrap">{t('nav.searchTrigger')}</span>
-                <kbd
-                  className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border whitespace-nowrap"
-                  style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
-                >
-                  Ctrl K
-                </kbd>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!authenticated) {
-                    void signInAsTier('free');
-                  } else if (user?.tier === 'free') {
-                    void signInAsTier('pro');
-                  } else {
-                    void signOut();
-                  }
-                }}
-                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-default)',
-                  color: authenticated ? 'var(--accent-blue)' : 'var(--ink-secondary)',
-                }}
-                title="Cycle demo session tier: Guest → Free (5/day) → Pro (50/day)"
-              >
-                <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{!authenticated ? 'Guest' : user?.tier === 'pro' ? 'Pro (50/d)' : 'Free (5/d)'}</span>
-              </button>
-
-              {/* Locale/theme live in the rail on md+; keep mobile reachable. */}
-              <button
-                type="button"
-                onClick={toggleLocale}
-                aria-label="Toggle UI language between English and Korean"
-                className="inline-flex md:hidden items-center justify-center h-9 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                <span>{locale === 'en' ? 'EN' : 'KO'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="inline-flex md:hidden items-center justify-center w-9 h-9 rounded-lg border cursor-pointer transition-colors"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-default)',
-                  color: 'var(--ink-secondary)',
-                }}
-                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-              >
-                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Nav Strip */}
-          <div
-            className="flex md:hidden items-center justify-start sm:justify-around gap-1 overflow-x-auto border-t px-2 py-1.5"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {navItems.map(({ to, label, end }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={end}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0"
-                style={({ isActive }) => ({
-                  background: isActive ? 'var(--accent-blue-soft)' : 'transparent',
-                  color: isActive ? 'var(--accent-blue)' : 'var(--ink-secondary)',
-                })}
-              >
-                <span>{label}</span>
-              </NavLink>
-            ))}
-          </div>
-        </header>
-
-        {authError && (
-          <div
-            role="alert"
-            className="max-w-[1560px] w-full mx-auto px-4 sm:px-6 pt-3 text-xs font-medium"
-            style={{ color: 'var(--negative-ink)' }}
-          >
-            {authError}
-          </div>
-        )}
-
-        {/* Main Content */}
-        <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
-
-        {/* Mandatory Global Compliance Footer */}
-        <footer
-          className="border-t mt-6 py-4 text-xs"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
-        >
-          <div className="max-w-[1560px] mx-auto px-4 sm:px-6 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                Value Prism · Cloudflare Workers + D1 + KV · Strict 23 Developed Markets Allowlist
-              </span>
-              <div className="flex flex-wrap items-center gap-4">
-                <a
-                  href={TRADINGVIEW_ATTRIBUTION_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 hover:underline"
-                  style={{ color: 'var(--accent-blue)' }}
-                >
-                  Charts powered by TradingView Lightweight Charts™ v5
-                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                </a>
-                <span>FX Reference: Frankfurter API v2 (ECB)</span>
-                <span>Filings: SEC EDGAR · Japan FSA EDINET v2</span>
-              </div>
-            </div>
-            <p className="leading-relaxed">{UNIVERSE_ATTRIBUTION_NOTICE}</p>
-            <p className="leading-relaxed">{PUBLISHER_EXCLUSION_DISCLAIMER}</p>
-          </div>
-        </footer>
-      </div>
-
-      {/* Quick Search Modal (Ctrl/Cmd + K) */}
+    <>
+      {shell}
       <QuickSearchModal controls={quickSearch} />
-    </div>
+    </>
   );
 }

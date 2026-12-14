@@ -1,6 +1,7 @@
 {
   "projectId": "7216192704299864876",
   "title": "Value Prism",
+  "Last Sync Time": "2026-12-14T16:27:33Z",
   "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
   "projectType": "PROJECT_DESIGN",
   "source": {
@@ -79,6 +80,7 @@
     "Local .stitch/*.html snapshots are gitignored generated artifacts; the canonical copies live in Stitch.",
     "Viewport 1440x900, inline-canvas enabled; stock workbench captured for Micron (BBG001S5T7X2) and ETF detail for IWVL.",
     "Stitch apply_design_system regenerated all 8 screens under asset acdfc8191f5645ce931e402772bd6817.",
-    "2026-12-15: 'Command Center' redesign screens (Desktop/Mobile × Light/Dark per route) applied to the React app — 64px left icon rail, compact 56px header, Pulse KPI stat strip (anchor-ETF breadth + top gainer/decliner/yielder), half-width session/FX strips, denser screener & ETF-holdings tables (38px rows), stock cards p-4. Per-screen rail widths in Stitch varied (56/64px); the app unifies on the Pulse rail (w-16, labeled items, blue-soft active) with CSS-var hover/active tokens so dark mode stays consistent."
+    "2026-12-15: 'Command Center' redesign screens (Desktop/Mobile × Light/Dark per route) applied to the React app — 64px left icon rail, compact 56px header, Pulse KPI stat strip (anchor-ETF breadth + top gainer/decliner/yielder), half-width session/FX strips, denser screener & ETF-holdings tables (38px rows), stock cards p-4. Per-screen rail widths in Stitch varied (56/64px); the app unifies on the Pulse rail (w-16, labeled items, blue-soft active) with CSS-var hover/active tokens so dark mode stays consistent.",
+    "2026-12-15 (sync 2026-12-14T16:27:33Z): per-screen shells reproduced exactly as in Stitch (supersedes the unified-shell note above) — Pulse w-16 labeled rail + h-14 header; Screener fixed 56px rail + standalone ribbon + h-12 wordmark header; Compare fixed 64px rail + ribbon + h-16 lockup; Stocks fixed 56px rail + ribbon + h-10 lockup (+ mobile strip); ETFs charcoal fixed rail + ribbon + h-12-effective lockup (+ mobile strip); ETF-detail sticky w-14 rail + in-header ribbon (P/E at xl); Wire sticky w-14 rail + h-12 header with xl inline ribbon; Sync sticky w-16 rail + h-12 header with xs ribbon. Dark base replaced navy #0B111A with zinc #09090B (Pulse dark tokens); etfs/etf-detail/wire/sync keep their zinc light palettes and screen-specific dark values via [data-shell] overrides. Mobile nav per route follows the Mobile screens (bottom bars/navs; Pulse keeps mobile locale/theme buttons). Fresh screen HTML/PNGs downloaded to .stitch/designs/ (gitignored) via MCP v1 list_screens/download_file."
   ]
 }
