@@ -183,9 +183,12 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(shellChrome).toContain("theme === 'dark'");
     expect(shellChrome).toContain("'https://yunyun.page/logo-mark.svg'");
     expect(shellChrome).toContain("'https://yunyun.page/favicon.svg'");
-    // HubMark is the single <img> definition behind every hub placement.
-    expect(shellChrome.match(/width="24"/g)).toHaveLength(1);
-    expect(shellChrome.match(/height="24"/g)).toHaveLength(1);
+    // HubMark is the single <img> definition behind every hub placement; its
+    // width/height attrs come from attrSize (24px rail default, 32px in the
+    // lockup so hub and service marks share the same 1:1 size spec).
+    expect(shellChrome).toContain('width={attrSize}');
+    expect(shellChrome).toContain('attrSize = 24');
+    expect(shellChrome).toContain('attrSize={32}');
     expect(shellChrome).toContain('block w-6 h-6 rounded');
     expect(shellChrome).toContain('block w-7 h-7 sm:w-8 sm:h-8');
     expect(shellChrome).toContain('opacity-[0.78]');

@@ -33,9 +33,22 @@ export interface ShellChromeState {
 }
 
 /** Faceted prism brand mark, blue facets (Pulse hero + lockup headers). */
-export function PrismMarkBlue({ className }: { readonly className: string }) {
+export function PrismMarkBlue({
+  className,
+  attrSize = 32,
+}: {
+  readonly className: string;
+  readonly attrSize?: number;
+}) {
   return (
-    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true" className={className}>
+    <svg
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      width={attrSize}
+      height={attrSize}
+      className={className}
+    >
       <path d="M16 3L28 14L16 29L4 14L16 3Z" fill="#1E3A8A" />
       <path d="M16 3L28 14H16V3Z" fill="#60A5FA" />
       <path d="M16 3L4 14H16V3Z" fill="#3B82F6" />
@@ -71,9 +84,11 @@ export function PrismMarkMono({
 export function HubMark({
   className,
   theme,
+  attrSize = 24,
 }: {
   readonly className: string;
   readonly theme: ThemeMode;
+  readonly attrSize?: number;
 }) {
   return (
     <img
@@ -81,8 +96,8 @@ export function HubMark({
         theme === 'dark' ? 'https://yunyun.page/logo-mark.svg' : 'https://yunyun.page/favicon.svg'
       }
       alt=""
-      width="24"
-      height="24"
+      width={attrSize}
+      height={attrSize}
       draggable={false}
       className={className}
     />
@@ -101,6 +116,7 @@ export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
       >
         <HubMark
           theme={theme}
+          attrSize={32}
           className="block w-7 h-7 sm:w-8 sm:h-8 select-none [-webkit-user-drag:none]"
         />
       </a>
@@ -884,9 +900,16 @@ export function WordmarkHeader({ chrome, pillText }: WordmarkHeaderProps) {
     >
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-            Value Prism
-          </span>
+          <Link
+            to="/"
+            draggable={false}
+            aria-label="Value Prism Home"
+            className="select-none [-webkit-user-drag:none]"
+          >
+            <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+              Value Prism
+            </span>
+          </Link>
           <span
             className="text-xs font-mono-num px-2 py-0.5 rounded border"
             style={{
@@ -937,9 +960,16 @@ export function WireHeader({ chrome }: WireHeaderProps) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-              Value Prism
-            </span>
+            <Link
+              to="/"
+              draggable={false}
+              aria-label="Value Prism Home"
+              className="select-none [-webkit-user-drag:none]"
+            >
+              <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                Value Prism
+              </span>
+            </Link>
             <span
               className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold"
               style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}
@@ -974,18 +1004,32 @@ export function SyncHeader({ chrome }: SyncHeaderProps) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0 overflow-x-auto">
           <div className="flex items-center gap-2 shrink-0 md:hidden">
-            <PrismMarkMono className="w-6 h-6 shrink-0" />
-            <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-              Value Prism
-            </span>
+            <Link
+              to="/"
+              draggable={false}
+              aria-label="Value Prism Home"
+              className="flex items-center gap-2 select-none [-webkit-user-drag:none]"
+            >
+              <PrismMarkMono className="w-6 h-6 shrink-0" />
+              <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                Value Prism
+              </span>
+            </Link>
           </div>
           <div
             className="hidden md:flex items-center gap-2 shrink-0 pr-3 border-r"
             style={{ borderColor: 'var(--border-default)' }}
           >
-            <span className="text-xs font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-              Value Prism
-            </span>
+            <Link
+              to="/"
+              draggable={false}
+              aria-label="Value Prism Home"
+              className="select-none [-webkit-user-drag:none]"
+            >
+              <span className="text-xs font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                Value Prism
+              </span>
+            </Link>
             <span className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
               /sync
             </span>

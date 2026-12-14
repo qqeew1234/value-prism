@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
@@ -247,7 +247,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex md:hidden items-center gap-2 shrink-0">
-            <PrismMarkBlue className="block w-6 h-6 shrink-0" />
+            <Link
+              to="/"
+              draggable={false}
+              aria-label="Value Prism Home"
+              className="flex items-center select-none [-webkit-user-drag:none]"
+            >
+              <PrismMarkBlue className="block w-6 h-6 shrink-0" />
+            </Link>
           </div>
           <div className="flex items-baseline gap-2.5 min-w-0">
             <h1
