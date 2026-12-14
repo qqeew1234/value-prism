@@ -319,3 +319,27 @@ export async function withModelCascade<T>(
   }
   throw new GeminiQuotaExhaustedError(lastModel);
 }
+
+/**
+ * Bounds a cascade call that can otherwise hang indefinitely on a degraded
+ * model endpoint (observed >900s for a single interactions.create during a
+ * Gemini slowdown, which also lost the whole sync run record when the
+ * scheduler client timed out). On deadline the awaited promise rejects and
+ * the caller degrades to its deterministic fallback; the abandoned cascade
+ * keeps running in the background and is silenced.
+ */
+export async function withDeadline<T>(promise: Promise<T>, deadlineMs: number, label: string): Promise<T> {
+  const guarded = promise.catch(() => {
+    // Late rejection of the abandoned cascade after the deadline wins the race.
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} exceeded ${deadlineMs}ms deadline`)), deadlineMs);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    void guarded;
+  }
+}

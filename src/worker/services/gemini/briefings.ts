@@ -2,7 +2,7 @@ import { buildAiProvenance } from '@/shared/compliance';
 import { ADVANCED_MODEL_CHAIN, SIMPLE_MODEL } from '@/shared/model-policy';
 import type { AnchorEtf, DailyBriefing } from '@/shared/types';
 import type { CacheStore } from '@/worker/lib/cache';
-import { validateModel, withModelCascade, type GeminiClients } from './client';
+import { validateModel, withDeadline, withModelCascade, type GeminiClients } from './client';
 
 /**
  * Tier 2: Daily 7-ETF & Global Cross-Region Value Rotation Briefing.
@@ -22,15 +22,19 @@ export async function generateDailyRotationBriefing(
       const summaryLines = etfs
         .map((e) => `${e.ticker} (${e.strategyType}): ${e.dayChangePct >= 0 ? '+' : ''}${e.dayChangePct}%, P/E ${e.weightedPe}x, P/B ${e.weightedPb}x`)
         .join('\n');
-      const { result: interaction, modelUsed } = await withModelCascade(
-        ADVANCED_MODEL_CHAIN.map((m) => validateModel(m)),
-        async (m) =>
-          clients.v1.interactions.create({
-            model: m,
-            input: `Write a concise, strictly impersonal 2-sentence executive global developed value rotation brief based ONLY on these 7 anchor ETFs:\n${summaryLines}`,
-            generation_config: { thinking_level: 'low' },
-          }),
-        { cache },
+      const { result: interaction, modelUsed } = await withDeadline(
+        withModelCascade(
+          ADVANCED_MODEL_CHAIN.map((m) => validateModel(m)),
+          async (m) =>
+            clients.v1.interactions.create({
+              model: m,
+              input: `Write a concise, strictly impersonal 2-sentence executive global developed value rotation brief based ONLY on these 7 anchor ETFs:\n${summaryLines}`,
+              generation_config: { thinking_level: 'low' },
+            }),
+          { cache },
+        ),
+        120_000,
+        'Daily briefing generation',
       );
       return {
         id: `brief-global-${now.slice(0, 10)}`,

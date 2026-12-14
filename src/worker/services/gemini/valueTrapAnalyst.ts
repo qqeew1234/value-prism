@@ -3,7 +3,7 @@ import { buildAiProvenance } from '@/shared/compliance';
 import { ADVANCED_MODEL_CHAIN, SIMPLE_MODEL } from '@/shared/model-policy';
 import type { Security, ValueTrapReport } from '@/shared/types';
 import type { CacheStore } from '@/worker/lib/cache';
-import { validateModel, withModelCascade, type GeminiClients } from './client';
+import { validateModel, withDeadline, withModelCascade, type GeminiClients } from './client';
 
 export const ValueTrapOutputSchema = z.object({
   thesisStatus: z.enum(['strengthening', 'intact', 'watch_caution', 'value_trap_risk']),
@@ -45,20 +45,24 @@ export async function analyzeValueTrap(
         'Rules: Strictly impersonal analytical research (SEC Publisher Exclusion). Surface data gaps in missingContextFlags rather than fabricating facts.',
       ].join('\n');
 
-      const { result: interaction, modelUsed } = await withModelCascade(
-        ADVANCED_MODEL_CHAIN.map((m) => validateModel(m)),
-        async (m) =>
-          clients.v1.interactions.create({
-            model: m,
-            input: prompt,
-            generation_config: { thinking_level: 'low' },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: VALUE_TRAP_JSON_SCHEMA as Record<string, unknown>,
-            },
-          }),
-        { cache },
+      const { result: interaction, modelUsed } = await withDeadline(
+        withModelCascade(
+          ADVANCED_MODEL_CHAIN.map((m) => validateModel(m)),
+          async (m) =>
+            clients.v1.interactions.create({
+              model: m,
+              input: prompt,
+              generation_config: { thinking_level: 'low' },
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: VALUE_TRAP_JSON_SCHEMA as Record<string, unknown>,
+              },
+            }),
+          { cache },
+        ),
+        90_000,
+        'ValueTrap analysis',
       );
 
       const parsed = ValueTrapOutputSchema.parse(JSON.parse(interaction.output_text ?? '{}'));

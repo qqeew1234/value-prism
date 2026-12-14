@@ -14,6 +14,7 @@ import {
   modelPacingIntervalMs,
   modelUsageKey,
   pacificDateKey,
+  withDeadline,
   withModelCascade,
   type GeminiClients,
 } from '@/worker/services/gemini/client';
@@ -270,6 +271,12 @@ describe('Google Gemini pipeline with free-tier cascade routing', () => {
     expect(report.thesisStatus).toBe('intact');
     expect(report.aiProvenance.modelId).toBe('gemini-3.8-flash');
     expect(create.mock.calls.map((c) => c[0].model)).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  });
+
+  it('bounds a hanging cascade with withDeadline instead of waiting forever', async () => {
+    await expect(withDeadline(Promise.resolve('done'), 1_000, 'fast task')).resolves.toBe('done');
+    const never = new Promise<string>(() => {});
+    await expect(withDeadline(never, 5, 'hung task')).rejects.toThrow(/hung task exceeded 5ms deadline/);
   });
 
   it('enforces GEMINI_ENABLED=false kill-switch and keeps Batch dry-run disabled', async () => {
