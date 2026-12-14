@@ -16,6 +16,9 @@ coverage/
 playwright-report/
 test-results/
 
+# Stitch handoff snapshots (DESIGN.md + metadata.json are tracked; HTML lives in Stitch)
+.stitch/*.html
+
 # OS & Editor
 .DS_Store
 Thumbs.db

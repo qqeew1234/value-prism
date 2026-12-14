@@ -1,0 +1,83 @@
+{
+  "projectId": "7216192704299864876",
+  "title": "Value Prism",
+  "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
+  "projectType": "PROJECT_DESIGN",
+  "source": {
+    "repo": "value-prism",
+    "framework": "React 19 + Vite 6 + Tailwind CSS v4",
+    "extraction": "stitch::code-to-design (Strategy A: Puppeteer snapshot, 1440x900, light)",
+    "generatedAt": "2026-12-15"
+  },
+  "designSystem": {
+    "name": "Value Prism",
+    "assetId": "acdfc8191f5645ce931e402772bd6817",
+    "assetName": "assets/acdfc8191f5645ce931e402772bd6817",
+    "designMdFile": ".stitch/DESIGN.md",
+    "designMdScreen": "projects/7216192704299864876/screens/17828067299124642672",
+    "summary": "Light Institutional Editorial: #F8FAFC canvas, #FFFFFF surfaces, #1D4ED8 prism blue, #4338CA AI indigo, Inter + JetBrains Mono tabular, 12px cards, 1560px max width; dark terminal variant documented in DESIGN.md (§2)."
+  },
+  "screens": [
+    {
+      "route": "/",
+      "title": "/",
+      "localFile": ".stitch/pulse.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/12111868405600671783",
+      "redesignedScreen": "projects/7216192704299864876/screens/f1f860798a864097baa7c4500dd8abd9"
+    },
+    {
+      "route": "/screener",
+      "title": "/screener",
+      "localFile": ".stitch/screener.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/11784022656223741246",
+      "redesignedScreen": "projects/7216192704299864876/screens/c1a5e22ee4be4ffd91768ae5afdece26"
+    },
+    {
+      "route": "/compare",
+      "title": "/compare",
+      "localFile": ".stitch/compare.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/12927467967504620057",
+      "redesignedScreen": "projects/7216192704299864876/screens/2efd4036b84b48b9bccac4b366a90e73"
+    },
+    {
+      "route": "/stocks/BBG001S5T7X2",
+      "title": "/stocks/BBG001S5T7X2",
+      "localFile": ".stitch/stock-workbench.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/10316740619687285815",
+      "redesignedScreen": "projects/7216192704299864876/screens/5e4ba9c1a42841afa988ac7c090dcf43"
+    },
+    {
+      "route": "/etfs",
+      "title": "/etfs",
+      "localFile": ".stitch/etfs.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/666908908005100204",
+      "redesignedScreen": "projects/7216192704299864876/screens/3d86d6204ed14e98839b87e1dcc90c20"
+    },
+    {
+      "route": "/etfs/IWVL",
+      "title": "/etfs/IWVL",
+      "localFile": ".stitch/etf-detail.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/8838760382319540305",
+      "redesignedScreen": "projects/7216192704299864876/screens/c70a7b25d88e497aba06035b5828376d"
+    },
+    {
+      "route": "/wire",
+      "title": "/wire",
+      "localFile": ".stitch/wire.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/5574232083497705436",
+      "redesignedScreen": "projects/7216192704299864876/screens/eb0005642dcb42949eab83b4c2b12d3a"
+    },
+    {
+      "route": "/sync",
+      "title": "/sync",
+      "localFile": ".stitch/sync.html",
+      "uploadedScreen": "projects/7216192704299864876/screens/9797070614993030218",
+      "redesignedScreen": "projects/7216192704299864876/screens/02e6a6f878e5450fb7177b0d4655b7e6"
+    }
+  ],
+  "notes": [
+    "Local .stitch/*.html snapshots are gitignored generated artifacts; the canonical copies live in Stitch.",
+    "Viewport 1440x900, inline-canvas enabled; stock workbench captured for Micron (BBG001S5T7X2) and ETF detail for IWVL.",
+    "Stitch apply_design_system regenerated all 8 screens under asset acdfc8191f5645ce931e402772bd6817."
+  ]
+}
