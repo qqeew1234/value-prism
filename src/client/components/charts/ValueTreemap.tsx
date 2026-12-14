@@ -13,9 +13,13 @@ interface ValueTreemapProps {
 
 function getTileColors(row: ScreenerRow, metric: ColorMetric): { bg: string; border: string; ink: string; sub: string } {
   if (metric === 'dayChangePct') {
-    if (row.dayChangePct >= 1.2) return { bg: '#DCFCE7', border: '#86EFAC', ink: '#14532D', sub: '#166534' };
+    // Three saturation bands per side so outsized movers are obvious at a glance;
+    // the strongest band switches to white ink for contrast.
+    if (row.dayChangePct >= 2) return { bg: '#15803D', border: '#14532D', ink: '#FFFFFF', sub: 'rgba(255,255,255,0.85)' };
+    if (row.dayChangePct >= 0.5) return { bg: '#86EFAC', border: '#4ADE80', ink: '#14532D', sub: '#166534' };
     if (row.dayChangePct > 0) return { bg: '#F0FDF4', border: '#BBF7D0', ink: '#166534', sub: '#15803D' };
-    if (row.dayChangePct <= -0.8) return { bg: '#FEE2E2', border: '#FCA5A5', ink: '#7F1D1D', sub: '#991B1B' };
+    if (row.dayChangePct <= -2) return { bg: '#B91C1C', border: '#7F1D1D', ink: '#FFFFFF', sub: 'rgba(255,255,255,0.85)' };
+    if (row.dayChangePct <= -0.8) return { bg: '#FCA5A5', border: '#F87171', ink: '#7F1D1D', sub: '#991B1B' };
     return { bg: '#FEF2F2', border: '#FECACA', ink: '#991B1B', sub: '#B91C1C' };
   }
   if (metric === 'fwdPe') {
@@ -139,6 +143,10 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                 {items.map((row) => {
                   const colors = getTileColors(row, metric);
                   const flexGrow = Math.max(1, Math.round(Math.sqrt(row.marketCapUsdBillions)));
+                  const flexBasisPx = Math.max(118, Math.min(220, Math.round(row.marketCapUsdBillions * 0.45)));
+                  // Small tiles drop the truncating company name and ETF count;
+                  // the full detail stays available in the hover tooltip.
+                  const compact = flexBasisPx < 150;
                   const metricText =
                     metric === 'dayChangePct'
                       ? formatPct(row.dayChangePct)
@@ -154,26 +162,34 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                       className="rounded-lg border px-3 py-2.5 text-left cursor-pointer transition-transform hover:-translate-y-0.5 min-w-[116px]"
                       style={{
                         flexGrow,
-                        flexBasis: `${Math.max(118, Math.min(220, Math.round(row.marketCapUsdBillions * 0.45)))}px`,
+                        flexBasis: `${flexBasisPx}px`,
                         background: colors.bg,
                         borderColor: colors.border,
                       }}
-                      title={`${row.name} (${row.countryCode}) · Fwd P/E ${row.fwdPe}x · F-Score ${row.piotroskiFScore}/9`}
+                      title={`${row.name} (${row.countryCode}) · ${formatPct(row.dayChangePct)} · Fwd P/E ${row.fwdPe}x · F-Score ${row.piotroskiFScore}/9 · ${row.etfOverlapCount} ETFs`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="font-mono-num text-sm font-bold" style={{ color: colors.ink }}>
+                        <span className="font-mono-num text-base font-extrabold tracking-tight" style={{ color: colors.ink }}>
                           {row.primaryListing.localTicker}
                         </span>
-                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/70" style={{ color: colors.ink }}>
+                        <span
+                          className="text-[11px] font-semibold px-1.5 py-0.5 rounded"
+                          style={{
+                            background: colors.ink === '#FFFFFF' ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.7)',
+                            color: colors.ink,
+                          }}
+                        >
                           {row.countryCode}
                         </span>
                       </div>
-                      <div className="text-xs truncate mt-0.5" style={{ color: colors.sub }}>
-                        {row.name}
-                      </div>
-                      <div className="flex items-center justify-between mt-1.5 text-xs font-mono-num font-bold" style={{ color: colors.ink }}>
+                      {!compact && (
+                        <div className="text-xs truncate mt-0.5" style={{ color: colors.sub }}>
+                          {row.name}
+                        </div>
+                      )}
+                      <div className={`flex items-center justify-between text-sm font-mono-num font-extrabold tabular-nums${compact ? ' mt-1' : ' mt-1.5'}`} style={{ color: colors.ink }}>
                         <span>{metricText}</span>
-                        <span className="text-[11px] font-medium opacity-80">{row.etfOverlapCount} ETFs</span>
+                        {!compact && <span className="text-[11px] font-medium opacity-80 tabular-nums">{row.etfOverlapCount} ETFs</span>}
                       </div>
                     </button>
                   );

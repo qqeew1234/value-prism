@@ -13,7 +13,6 @@ import {
   Languages,
   ExternalLink,
   UserCheck,
-  PowerOff,
 } from 'lucide-react';
 import { useTheme } from '@/client/lib/theme';
 import { useI18n } from '@/client/lib/i18n';
@@ -32,7 +31,7 @@ import { useQuickSearch } from './useQuickSearch';
 export function AppShell({ children }: { children: ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const { locale, toggleLocale, t } = useI18n();
-  const { authenticated, user, geminiEnabled, authError, signInAsTier, signOut } = useAuth();
+  const { authenticated, user, authError, signInAsTier, signOut } = useAuth();
   const location = useLocation();
   const quickSearch = useQuickSearch();
 
@@ -144,7 +143,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="border-b overflow-x-auto"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-10 flex items-center gap-5 whitespace-nowrap text-xs">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-10 flex items-center gap-5 whitespace-nowrap text-xs">
           <span className="font-semibold uppercase tracking-wider shrink-0" style={{ color: 'var(--ink-muted)' }}>
             {t('shell.anchorRibbon')}
           </span>
@@ -182,7 +181,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         className="sticky top-0 z-40 border-b backdrop-blur-sm"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             {/* Dual-logo brand: [Yunyun hub] | [current service]. The hub mark stays
                 muted (opacity 0.78, full on hover/focus) next to the service logo.
@@ -220,22 +219,23 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <svg
                   width="32"
                   height="32"
-                  viewBox="0 0 28 28"
+                  viewBox="0 0 32 32"
                   fill="none"
                   aria-hidden="true"
                   className="block w-7 h-7 sm:w-8 sm:h-8 shrink-0 select-none [-webkit-user-drag:none]"
                 >
-                  <polygon points="14,2 26,24 2,24" fill="var(--accent-blue-soft)" stroke="var(--accent-blue)" strokeWidth="2" strokeLinejoin="round" />
-                  <line x1="14" y1="2" x2="14" y2="24" stroke="var(--accent-blue)" strokeWidth="1.5" strokeOpacity="0.65" />
-                  <line x1="14" y1="13" x2="23" y2="20" stroke="var(--positive)" strokeWidth="1.75" />
-                  <line x1="14" y1="13" x2="5" y2="20" stroke="var(--accent-ai)" strokeWidth="1.75" />
+                  <path d="M16 3L28 14L16 29L4 14L16 3Z" fill="#1E3A8A" />
+                  <path d="M16 3L28 14H16V3Z" fill="#60A5FA" />
+                  <path d="M16 3L4 14H16V3Z" fill="#3B82F6" />
+                  <path d="M16 14H28L16 29V14Z" fill="#2563EB" />
+                  <path d="M16 14H4L16 29V14Z" fill="#1D4ED8" />
                 </svg>
-                <span className="flex flex-col leading-tight">
-                  <span className="text-base sm:text-lg font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
+                <span className="flex flex-col leading-tight whitespace-nowrap">
+                  <span className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--ink-primary)' }}>
                     Value Prism
                   </span>
                   {/* Hidden below sm so the dual-logo brand + header actions fit 375px without wrapping. */}
-                  <span className="hidden sm:block text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
+                  <span className="hidden sm:block text-[11px] font-medium whitespace-nowrap" style={{ color: 'var(--ink-muted)' }}>
                     Developed Value Terminal
                   </span>
                 </span>
@@ -249,7 +249,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   to={to}
                   end={end}
                   className={({ isActive }) =>
-                    `inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
+                    `inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
                       isActive ? 'font-semibold' : ''
                     }`
                   }
@@ -266,27 +266,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
-            {!geminiEnabled && (
-              <span
-                className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-mono-num font-semibold"
-                style={{
-                  background: 'var(--warning-soft)',
-                  borderColor: 'var(--warning)',
-                  color: 'var(--warning-ink)',
-                }}
-                title="GEMINI_ENABLED=false — Outbound Gemini API calls are disabled"
-              >
-                <PowerOff className="w-3 h-3" aria-hidden="true" />
-                Gemini API: OFF
-              </span>
-            )}
-
             <button
               ref={quickSearch.searchTriggerRef}
               type="button"
               aria-haspopup="dialog"
               onClick={() => quickSearch.setSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-sm cursor-pointer transition-colors"
+              className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
               style={{
                 background: 'var(--bg-surface-subtle)',
                 borderColor: 'var(--border-default)',
@@ -294,10 +279,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               }}
               aria-label="Open quick equity search"
             >
-              <Search className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden lg:inline">{t('nav.search')}</span>
+              <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline whitespace-nowrap">{t('nav.searchTrigger')}</span>
               <kbd
-                className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border"
+                className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border whitespace-nowrap"
                 style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
               >
                 Ctrl K
@@ -315,10 +300,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   void signOut();
                 }
               }}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
               style={{
-                background: authenticated ? 'var(--accent-blue-soft)' : 'var(--bg-surface)',
-                borderColor: authenticated ? 'var(--accent-blue-border)' : 'var(--border-default)',
                 color: authenticated ? 'var(--accent-blue)' : 'var(--ink-secondary)',
               }}
               title="Cycle demo session tier: Guest → Free (5/day) → Pro (50/day)"
@@ -384,7 +367,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {authError && (
         <div
           role="alert"
-          className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-3 text-xs font-medium"
+          className="max-w-[1560px] w-full mx-auto px-4 sm:px-6 pt-3 text-xs font-medium"
           style={{ color: 'var(--negative-ink)' }}
         >
           {authError}
@@ -392,14 +375,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       )}
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+      <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
 
       {/* Mandatory Global Compliance Footer */}
       <footer
         className="border-t mt-10 py-6 text-xs"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
       >
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 space-y-2.5">
+        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
               Value Prism · Cloudflare Workers + D1 + KV · Strict 23 Developed Markets Allowlist

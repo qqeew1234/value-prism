@@ -17,7 +17,7 @@ function isYunyunHubResourceError(msg: ConsoleMessage): boolean {
 }
 
 test.describe('Value Prism Global Terminal E2E', () => {
-  test('renders all 5 routes with zero console errors, TradingView v5 canvas & Gemini status badge', async ({ page }) => {
+  test('renders all 5 routes with zero console errors & TradingView v5 canvas', async ({ page }) => {
     const consoleErrors: string[] = [];
     page.on('console', (msg) => {
       if (msg.type() === 'error' && !isYunyunHubResourceError(msg)) consoleErrors.push(msg.text());
@@ -33,18 +33,9 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await expect(hubLink.locator('img')).toHaveAttribute('src', /yunyun\.page\/(logo-mark|favicon)\.svg/);
     await expect(page.locator('script[src*="yunyun.page/nav.js"]')).toHaveCount(0);
     await expect(page.getByText('Global Developed Value Universe Map')).toBeVisible();
-    // The OFF badge renders only when Gemini is disabled; deployed config now
-    // enables it (wrangler vars), while local .dev.vars may disable it for dev.
-    const geminiEnabled = await page.evaluate(async () => {
-      const res = await fetch('/api/auth/me');
-      const body = (await res.json()) as { geminiEnabled?: boolean };
-      return Boolean(body.geminiEnabled);
-    });
-    if (geminiEnabled) {
-      await expect(page.getByText('Gemini API: OFF')).toHaveCount(0);
-    } else {
-      await expect(page.getByText('Gemini API: OFF')).toBeVisible();
-    }
+    // No Gemini pill badge in the header (removed in the header simplification);
+    // AI disclosure lives on the briefing card's provenance badge instead.
+    await expect(page.getByText('Gemini API: OFF')).toHaveCount(0);
 
     // 2. Screener (/screener) + Currency Toggle + Watchlist
     await page.goto('/screener');
@@ -82,7 +73,7 @@ test.describe('Value Prism Global Terminal E2E', () => {
     await page.goto('/screener');
     await expect(page.getByRole('heading', { name: 'This view failed to render' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Retry View' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Back to Global Pulse' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to Pulse' })).toBeVisible();
   });
 
   test('quick search finds Toyota and opens its workbench', async ({ page }) => {
@@ -196,16 +187,16 @@ test.describe('Value Prism Global Terminal E2E', () => {
       'href',
       'https://valueprism.yunyun.page/etfs/IWVL',
     );
-    await expect(page).toHaveTitle(/Value Prism — Anchor ETFs/);
+    await expect(page).toHaveTitle(/Value Prism — ETFs/);
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /IWVL anchor ETF holdings/);
     // Social cards must follow the route, not the static home-page shell tags.
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute(
       'content',
       'https://valueprism.yunyun.page/etfs/IWVL',
     );
-    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', /Value Prism — Anchor ETFs/);
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', /Value Prism — ETFs/);
     await expect(page.locator('meta[property="og:description"]')).toHaveAttribute('content', /IWVL anchor ETF/);
-    await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute('content', /Value Prism — Anchor ETFs/);
+    await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute('content', /Value Prism — ETFs/);
 
     await page.goto('/this-route-does-not-exist');
     await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible();
@@ -219,7 +210,7 @@ test.describe('Value Prism Global Terminal E2E', () => {
   test('renders the sync status page with per-source operational status and last sync times', async ({ page }) => {
     await page.goto('/sync');
     await expect(page.getByRole('heading', { name: 'API Sync & Health Status' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Sync Status' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Status', exact: true })).toBeVisible();
     await expect(page.getByText('Last checked').first()).toBeVisible();
     await expect(page.getByText('ECB FX Reference Rates')).toBeVisible();
     await expect(page.getByText('Google Gemini')).toBeVisible();

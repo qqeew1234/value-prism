@@ -33,7 +33,7 @@ export function PulsePage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 6 Developed Exchange Session Clocks */}
       <SessionClocks sessions={data.exchangeSessions} />
 

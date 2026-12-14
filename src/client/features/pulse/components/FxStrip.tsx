@@ -12,24 +12,24 @@ export function FxStrip({ fx }: FxStripProps) {
 
   return (
     <section
-      className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+      className="rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-        <ArrowRightLeft className="w-3.5 h-3.5" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: 'var(--ink-secondary)' }}>
+        <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
         <span>{t('pulse.fxStrip')}</span>
-        <span className="font-mono-num font-normal text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+        <span className="font-mono-num tabular-nums font-normal text-[11px]" style={{ color: 'var(--ink-muted)' }}>
           ({fx.asOfDate})
         </span>
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs font-mono-num">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono-num">
         {FX_DISPLAY_CURRENCIES.map((ccy) => {
           const rate = fx.rates[ccy];
           if (!rate) return null;
           return (
             <span
               key={ccy}
-              className="px-2 py-1 rounded border"
+              className="px-1.5 py-0.5 rounded border whitespace-nowrap"
               style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-primary)' }}
             >
               <span style={{ color: 'var(--ink-muted)' }}>USD/{ccy} </span>
