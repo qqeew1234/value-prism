@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import {
   Activity,
   SlidersHorizontal,
@@ -21,9 +21,9 @@ import { QuickSearchModal } from './QuickSearchModal';
 import { useQuickSearch } from './useQuickSearch';
 import { AnchorRibbon } from './AnchorRibbon';
 import {
+  BrandLockup,
   HeaderUtilities,
   LockupHeader,
-  PrismMarkBlue,
   RibbonHeader,
   SyncHeader,
   TopNav,
@@ -241,16 +241,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     >
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="flex md:hidden items-center gap-2 shrink-0">
-            <Link
-              to="/"
-              draggable={false}
-              aria-label="Value Prism Home"
-              className="flex items-center select-none [-webkit-user-drag:none]"
-            >
-              <PrismMarkBlue className="block w-6 h-6 shrink-0" />
-            </Link>
-          </div>
+          <BrandLockup theme={theme} />
           <div className="flex items-baseline gap-2.5 min-w-0">
             <h1
               className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
@@ -258,12 +249,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {t('shell.pulseTitle')}
             </h1>
-            <span
-              className="hidden sm:inline text-xs font-medium whitespace-nowrap"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              Value Prism · Developed Value Terminal
-            </span>
           </div>
         </div>
         <HeaderUtilities variant="pulse" chrome={chrome} />

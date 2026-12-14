@@ -521,16 +521,7 @@ export function WordmarkHeader({ chrome, pillText }: WordmarkHeaderProps) {
     >
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Link
-            to="/"
-            draggable={false}
-            aria-label="Value Prism Home"
-            className="select-none [-webkit-user-drag:none]"
-          >
-            <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-              Value Prism
-            </span>
-          </Link>
+          <BrandLockup theme={chrome.theme} />
           <span
             className="text-xs font-mono-num px-2 py-0.5 rounded border"
             style={{
@@ -561,7 +552,10 @@ export function RibbonHeader({ chrome }: RibbonHeaderProps) {
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
     >
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <AnchorRibbon variant="inline" />
+        <div className="flex items-center gap-4 min-w-0">
+          <BrandLockup theme={chrome.theme} />
+          <AnchorRibbon variant="inline" />
+        </div>
         <HeaderUtilities variant="compact" chrome={chrome} />
       </div>
       <TopNav variant="etf-detail" chrome={chrome} />
@@ -583,16 +577,7 @@ export function WireHeader({ chrome }: WireHeaderProps) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to="/"
-              draggable={false}
-              aria-label="Value Prism Home"
-              className="select-none [-webkit-user-drag:none]"
-            >
-              <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-                Value Prism
-              </span>
-            </Link>
+            <BrandLockup theme={chrome.theme} />
             <span
               className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold"
               style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}
@@ -628,32 +613,13 @@ export function SyncHeader({ chrome }: SyncHeaderProps) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0 overflow-x-auto">
           <div className="flex items-center gap-2 shrink-0 md:hidden">
-            <Link
-              to="/"
-              draggable={false}
-              aria-label="Value Prism Home"
-              className="flex items-center gap-2 select-none [-webkit-user-drag:none]"
-            >
-              <PrismMarkMono className="w-6 h-6 shrink-0" />
-              <span className="text-sm font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-                Value Prism
-              </span>
-            </Link>
+            <BrandLockup theme={chrome.theme} />
           </div>
           <div
             className="hidden md:flex items-center gap-2 shrink-0 pr-3 border-r"
             style={{ borderColor: 'var(--border-default)' }}
           >
-            <Link
-              to="/"
-              draggable={false}
-              aria-label="Value Prism Home"
-              className="select-none [-webkit-user-drag:none]"
-            >
-              <span className="text-xs font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
-                Value Prism
-              </span>
-            </Link>
+            <BrandLockup theme={chrome.theme} />
             <span className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
               /sync
             </span>

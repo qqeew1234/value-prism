@@ -170,9 +170,9 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(html).not.toContain('data-position="bottom-right"');
 
     // Per-route headers: the Yunyun hub mark appears only as brand chrome in
-    // the dual-logo lockup headers (compare/stocks/etfs). Theme-switched
-    // (dark: logo-mark.svg, light: favicon.svg), muted at opacity-[0.78]
-    // until hover, drag disabled.
+    // the common brand lockup that leads every route header (hub + divider +
+    // service logo/name). Theme-switched (dark: logo-mark.svg, light:
+    // favicon.svg), muted at opacity-[0.78] until hover, drag disabled.
     const shellChrome = fs.readFileSync(
       path.resolve(srcRoot, 'client/components/layout/ShellChrome.tsx'),
       'utf8',
@@ -191,10 +191,12 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(shellChrome).toContain('block w-7 h-7 sm:w-8 sm:h-8');
     expect(shellChrome).toContain('opacity-[0.78]');
     expect(shellChrome).toContain('hover:opacity-100');
+    // The common lockup leads every route header (definition + usages).
+    expect(shellChrome.match(/BrandLockup/g)?.length).toBeGreaterThanOrEqual(6);
     // Lockup chrome is non-selectable; hub links + img disable dragging.
     expect(shellChrome).toContain('select-none');
     expect(shellChrome).toContain('[-webkit-user-drag:none]');
-    expect(shellChrome.match(/draggable=\{false\}/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(shellChrome.match(/draggable=\{false\}/g)?.length).toBeGreaterThanOrEqual(3);
 
     // Only the hub logo <img> is allowed by the production CSP — no hub script, no
     // projects.json fetch, and no sibling-subdomain (*.yunyun.page) images.

@@ -197,16 +197,22 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
   navigation bars. Items are icon+label pills; the active item fills Prism Blue Soft on Pulse and
   the route's charcoal tone elsewhere (`#18181B`, `#27272A` on ETFs, `var(--accent-charcoal)` on
   ETF detail/Wire, theme-dependent charcoal on Sync; Stock Workbench has no active item).
-- Per-route headers (each route keeps its Stitch screen's header form):
-  - `/` Pulse — 56px header (mobile prism home link, 18px bold h1 + muted subline; search, tier, locale and theme at right). No ribbon.
-  - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (bold wordmark + mono route pill; compact utilities with Languages icon).
-  - `/compare` — ribbon + 64px dual-logo lockup header (hub mark, divider, prism, two-line wordmark).
-  - `/stocks/:id` — ribbon + 40px lockup header.
-  - `/etfs` — ribbon + 48px lockup header.
-  - `/etfs/:ticker` — 48px header whose left side is the anchor-ETF ribbon inline (P/E at xl only).
-  - `/wire` — 48px header (wordmark + `/wire` pill; ribbon inline at xl without P/E).
-  - `/sync` — 48px header (mobile wordmark / desktop wordmark + `/sync`; xs ribbon inline).
-- Brand marks: blue prism on Pulse and in lockups, monochrome zinc prism in the Sync mobile header.
+- Every header leads with the common brand lockup at its left: hub mark linking to
+  `https://yunyun.page`, a 1px CSS vertical divider (`currentColor` at 0.2 opacity), then the
+  service prism + service name inside a single home link (`/`). Hub and service marks share one
+  size spec — Standard at ≥640px (32px logos, 18px divider, 18px name, 12px gaps) and Compact
+  below 640px (28px logos, 16px divider, 16px name, 8px gaps); the whole lockup disables text
+  selection and dragging. Header heights, padding, backgrounds and right-side utilities are
+  unchanged per route:
+  - `/` Pulse — 56px header (brand lockup + 18px bold h1 page title; search, tier, locale and theme at right). No ribbon.
+  - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (brand lockup + mono route pill; compact utilities with Languages icon).
+  - `/compare` — ribbon + 64px header (brand lockup with two-line wordmark).
+  - `/stocks/:id` — ribbon + 40px header (brand lockup).
+  - `/etfs` — ribbon + 48px header (brand lockup).
+  - `/etfs/:ticker` — 48px header (brand lockup + anchor-ETF ribbon inline, P/E at xl only).
+  - `/wire` — 48px header (brand lockup + `/wire` pill; ribbon inline at xl without P/E).
+  - `/sync` — 48px header (brand lockup + `/sync`; xs ribbon inline).
+- Brand marks: blue prism in every lockup.
 - A slim compliance footer closes every page (mt-6, py-4): service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
 
 ### Inputs & Forms
