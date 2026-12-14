@@ -44,7 +44,7 @@ export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabCh
         ))}
       </div>
 
-      <div className="p-5">
+      <div className="p-4">
         {activeTab === 'news' && (
           <div className="space-y-4">
             {news.map((n) => (

@@ -12,7 +12,7 @@ export function FxStrip({ fx }: FxStripProps) {
 
   return (
     <section
-      className="rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5"
+      className="lg:col-span-6 rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
       <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: 'var(--ink-secondary)' }}>

@@ -2,7 +2,7 @@ import { useI18n } from '@/client/lib/i18n';
 import type { ThesisStatus } from '@/shared/types';
 
 /** Shared AI thesis-state pill (Screener table + ETF detail holdings). */
-export function ThesisBadge({ status }: { status: ThesisStatus }) {
+export function ThesisBadge({ status, compact = false }: { status: ThesisStatus; compact?: boolean }) {
   const { t } = useI18n();
   const style =
     status === 'strengthening'
@@ -15,7 +15,9 @@ export function ThesisBadge({ status }: { status: ThesisStatus }) {
 
   return (
     <span
-      className="inline-block px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap"
+      className={`inline-block rounded-full font-semibold whitespace-nowrap ${
+        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'
+      }`}
       style={{ background: style.bg, color: style.ink }}
     >
       {style.label}

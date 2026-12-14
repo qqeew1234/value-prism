@@ -30,7 +30,7 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
 
   return (
     <section
-      className="rounded-xl border p-5"
+      className="rounded-xl border p-4"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">

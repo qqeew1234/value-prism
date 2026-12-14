@@ -30,7 +30,7 @@ export function WirePage() {
   } = wire;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <WireHeader
         tokenProtected={syncStatus?.tokenProtected}
         syncing={syncing}

@@ -122,9 +122,9 @@ export function ScreenerTable({
                 <tr
                   key={row.shareClassFigi}
                   className="transition-colors hover:opacity-95"
-                  style={{ height: 56 }}
+                  style={{ height: 38 }}
                 >
-                  <td className="py-3 px-4">
+                  <td className="py-1.5 px-4">
                     <div className="flex items-start gap-2.5">
                       <input
                         type="checkbox"
@@ -133,6 +133,7 @@ export function ScreenerTable({
                         onChange={() => onToggleCompareFigi(row.shareClassFigi)}
                         aria-label={`Select ${row.name} for comparison`}
                         className="mt-1.5 rounded cursor-pointer accent-blue-600"
+                        style={{ accentColor: 'var(--ink-primary)' }}
                       />
                       <button
                         type="button"
@@ -158,7 +159,7 @@ export function ScreenerTable({
                       </Link>
                     </div>
                   </td>
-                  <td className="py-3 px-3 text-right font-mono-num font-semibold">
+                  <td className="py-1.5 px-3 text-right font-mono-num font-semibold">
                     <div>{formatCurrencyValue(row.displayPrice, row.displayCurrency)}</div>
                     {row.normalizedGbpPrice && currency === 'NATIVE' && (
                       <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
@@ -167,18 +168,18 @@ export function ScreenerTable({
                     )}
                   </td>
                   <td
-                    className="py-3 px-3 text-right font-mono-num font-semibold"
+                    className="py-1.5 px-3 text-right font-mono-num font-semibold"
                     style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}
                   >
                     {formatPct(row.dayChangePct)}
                   </td>
-                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(row.fwdPe)}</td>
-                  <td className="py-3 px-3 text-right font-mono-num">{formatMultiple(row.pbRatio)}</td>
-                  <td className="py-3 px-3 text-right font-mono-num">{row.fcfYieldPct.toFixed(1)}%</td>
-                  <td className="py-3 px-3 text-right font-mono-num font-semibold" style={{ color: 'var(--positive)' }}>
+                  <td className="py-1.5 px-3 text-right font-mono-num">{formatMultiple(row.fwdPe)}</td>
+                  <td className="py-1.5 px-3 text-right font-mono-num">{formatMultiple(row.pbRatio)}</td>
+                  <td className="py-1.5 px-3 text-right font-mono-num">{row.fcfYieldPct.toFixed(1)}%</td>
+                  <td className="py-1.5 px-3 text-right font-mono-num font-semibold" style={{ color: 'var(--positive)' }}>
                     {row.shareholderYieldPct.toFixed(2)}%
                   </td>
-                  <td className="py-3 px-3 text-center">
+                  <td className="py-1.5 px-3 text-center">
                     <span
                       className="inline-block font-mono-num font-bold text-xs px-2 py-1 rounded-md"
                       style={{
@@ -189,7 +190,7 @@ export function ScreenerTable({
                       {row.piotroskiFScore}/9
                     </span>
                   </td>
-                  <td className="py-3 px-3">
+                  <td className="py-1.5 px-3">
                     <div className="flex flex-wrap gap-1">
                       {row.etfMemberships.slice(0, 4).map((m) => (
                         <span
@@ -202,7 +203,7 @@ export function ScreenerTable({
                       ))}
                     </div>
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="py-1.5 px-4">
                     <ThesisBadge status={row.thesisStatus} />
                   </td>
                 </tr>

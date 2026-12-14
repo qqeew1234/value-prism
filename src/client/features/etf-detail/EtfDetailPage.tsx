@@ -42,7 +42,7 @@ export function EtfDetailPage() {
   const { etf, sectorBreakdown, countryBreakdown, holdings, rebalancingDiffs, peerEtfs } = data;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Breadcrumb & 7-ETF Quick Switcher */}
       <EtfSwitcherHeader activeTicker={etf.ticker} peerEtfs={peerEtfs} />
 

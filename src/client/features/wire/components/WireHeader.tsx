@@ -13,7 +13,7 @@ export function WireHeader({ tokenProtected, syncing, onManualSync }: WireHeader
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 className="text-xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+        <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--ink-primary)' }}>
           {t('wire.title')}
         </h1>
         <p className="text-sm mt-0.5" style={{ color: 'var(--ink-muted)' }}>
@@ -29,8 +29,8 @@ export function WireHeader({ tokenProtected, syncing, onManualSync }: WireHeader
           type="button"
           onClick={onManualSync}
           disabled={syncing}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer disabled:opacity-60"
-          style={{ background: 'var(--accent-blue)' }}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer hover:opacity-90 transition-opacity disabled:opacity-60"
+          style={{ background: 'var(--ink-primary)', color: 'var(--bg-canvas)' }}
         >
           <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>{syncing ? t('wire.runningSync') : t('wire.runSync')}</span>

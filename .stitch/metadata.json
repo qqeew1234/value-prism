@@ -23,61 +23,62 @@
       "title": "/",
       "localFile": ".stitch/pulse.html",
       "uploadedScreen": "projects/7216192704299864876/screens/12111868405600671783",
-      "redesignedScreen": "projects/7216192704299864876/screens/f1f860798a864097baa7c4500dd8abd9"
+      "redesignedScreen": "projects/7216192704299864876/screens/7f897e6613be45dd95af771347c58172"
     },
     {
       "route": "/screener",
       "title": "/screener",
       "localFile": ".stitch/screener.html",
       "uploadedScreen": "projects/7216192704299864876/screens/11784022656223741246",
-      "redesignedScreen": "projects/7216192704299864876/screens/c1a5e22ee4be4ffd91768ae5afdece26"
+      "redesignedScreen": "projects/7216192704299864876/screens/078cd368930c4f6a983075a2911683b3"
     },
     {
       "route": "/compare",
       "title": "/compare",
       "localFile": ".stitch/compare.html",
       "uploadedScreen": "projects/7216192704299864876/screens/12927467967504620057",
-      "redesignedScreen": "projects/7216192704299864876/screens/2efd4036b84b48b9bccac4b366a90e73"
+      "redesignedScreen": "projects/7216192704299864876/screens/bb25211c40a64cdbae351644dc28c203"
     },
     {
       "route": "/stocks/BBG001S5T7X2",
       "title": "/stocks/BBG001S5T7X2",
       "localFile": ".stitch/stock-workbench.html",
       "uploadedScreen": "projects/7216192704299864876/screens/10316740619687285815",
-      "redesignedScreen": "projects/7216192704299864876/screens/5e4ba9c1a42841afa988ac7c090dcf43"
+      "redesignedScreen": "projects/7216192704299864876/screens/8ef5cdd5708c4190b8770ad5d155529e"
     },
     {
       "route": "/etfs",
       "title": "/etfs",
       "localFile": ".stitch/etfs.html",
       "uploadedScreen": "projects/7216192704299864876/screens/666908908005100204",
-      "redesignedScreen": "projects/7216192704299864876/screens/3d86d6204ed14e98839b87e1dcc90c20"
+      "redesignedScreen": "projects/7216192704299864876/screens/a4f94fae34db433ba0de61d0c372f971"
     },
     {
       "route": "/etfs/IWVL",
       "title": "/etfs/IWVL",
       "localFile": ".stitch/etf-detail.html",
       "uploadedScreen": "projects/7216192704299864876/screens/8838760382319540305",
-      "redesignedScreen": "projects/7216192704299864876/screens/c70a7b25d88e497aba06035b5828376d"
+      "redesignedScreen": "projects/7216192704299864876/screens/d8c67160375640b8a6598863e7901640"
     },
     {
       "route": "/wire",
       "title": "/wire",
       "localFile": ".stitch/wire.html",
       "uploadedScreen": "projects/7216192704299864876/screens/5574232083497705436",
-      "redesignedScreen": "projects/7216192704299864876/screens/eb0005642dcb42949eab83b4c2b12d3a"
+      "redesignedScreen": "projects/7216192704299864876/screens/5d82ef2de26b4b06a6d931ce0ca8dfae"
     },
     {
       "route": "/sync",
       "title": "/sync",
       "localFile": ".stitch/sync.html",
       "uploadedScreen": "projects/7216192704299864876/screens/9797070614993030218",
-      "redesignedScreen": "projects/7216192704299864876/screens/02e6a6f878e5450fb7177b0d4655b7e6"
+      "redesignedScreen": "projects/7216192704299864876/screens/5835070211d947da8fcb3c22db3ae427"
     }
   ],
   "notes": [
     "Local .stitch/*.html snapshots are gitignored generated artifacts; the canonical copies live in Stitch.",
     "Viewport 1440x900, inline-canvas enabled; stock workbench captured for Micron (BBG001S5T7X2) and ETF detail for IWVL.",
-    "Stitch apply_design_system regenerated all 8 screens under asset acdfc8191f5645ce931e402772bd6817."
+    "Stitch apply_design_system regenerated all 8 screens under asset acdfc8191f5645ce931e402772bd6817.",
+    "2026-12-15: 'Command Center' redesign screens (Desktop/Mobile × Light/Dark per route) applied to the React app — 64px left icon rail, compact 56px header, Pulse KPI stat strip (anchor-ETF breadth + top gainer/decliner/yielder), half-width session/FX strips, denser screener & ETF-holdings tables (38px rows), stock cards p-4. Per-screen rail widths in Stitch varied (56/64px); the app unifies on the Pulse rail (w-16, labeled items, blue-soft active) with CSS-var hover/active tokens so dark mode stays consistent."
   ]
 }

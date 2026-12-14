@@ -20,12 +20,20 @@ export function CatalystWire({ filteredWire, catalystFilter, onCatalystFilterCha
       className="lg:col-span-8 rounded-xl border p-5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-          <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-            {t('pulse.catalysts')}
-          </h2>
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <div className="text-[11px] font-bold uppercase tracking-wider mb-0.5" style={{ color: 'var(--ink-muted)' }}>
+            {t('pulse.catalystEyebrow')}
+          </div>
+          <div className="flex items-center gap-2">
+            <Filter className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+            <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+              {t('pulse.catalysts')}
+            </h2>
+          </div>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {CATALYST_FILTERS.map((f) => (

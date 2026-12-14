@@ -11,7 +11,7 @@ export function ExposureBreakdowns({ sectorBreakdown, countryBreakdown }: Exposu
   const { t } = useI18n();
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <section
         className="rounded-xl border p-5 space-y-3"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}

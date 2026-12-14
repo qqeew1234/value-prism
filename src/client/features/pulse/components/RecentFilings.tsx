@@ -16,26 +16,30 @@ export function RecentFilings({ filings }: RecentFilingsProps) {
       className="lg:col-span-4 rounded-xl border p-5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
-          <FileText className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-          <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
-            {t('pulse.primaryFilings')}
-          </h2>
+      <div
+        className="flex items-center justify-between mb-4 pb-3 border-b"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        <div>
+          <div className="text-[11px] font-bold uppercase tracking-wider mb-0.5" style={{ color: 'var(--ink-muted)' }}>
+            {t('pulse.filingsEyebrow')}
+          </div>
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
+            <h2 className="text-base font-bold" style={{ color: 'var(--ink-primary)' }}>
+              {t('pulse.primaryFilings')}
+            </h2>
+          </div>
         </div>
         <Link to="/wire" className="text-xs font-semibold hover:underline" style={{ color: 'var(--accent-blue)' }}>
           {t('pulse.viewAll')}
         </Link>
       </div>
 
-      <div className="space-y-3">
+      <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
         {filings.length === 0 && <EmptyState message={t('common.empty')} compact />}
         {filings.map((f) => (
-          <div
-            key={f.id}
-            className="rounded-lg border p-3.5 space-y-1.5"
-            style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}
-          >
+          <div key={f.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
                 {f.regime.replace('_', ' ')} · {f.docCode}

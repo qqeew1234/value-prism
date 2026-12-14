@@ -32,7 +32,7 @@ export function StockHeader({
 
   return (
     <section
-      className="rounded-xl border p-5 space-y-4"
+      className="rounded-xl border p-4 space-y-4"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">

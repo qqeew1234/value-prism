@@ -16,7 +16,7 @@ export function SessionClocks({ sessions }: SessionClocksProps) {
 
   return (
     <section
-      className="rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-5 gap-y-1.5"
+      className="lg:col-span-6 rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
       aria-label={t('pulse.sessions')}
     >

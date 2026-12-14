@@ -128,9 +128,9 @@ is a printed financial broadsheet crossed with an instrument panel — quiet, fa
 color spent only where it carries meaning: prism blue for navigation and links, indigo reserved
 exclusively for AI-generated content, green/red strictly for signed market movement.
 
-Density is deliberately high but disciplined, never cramped: a 40px anchor-ETF ticker ribbon sits
-above a 64px sticky header, the content column caps at 1560px, and cards use a flat 1px shadow so
-hundreds of numbers can sit side by side without visual noise. A one-click dark terminal variant keeps
+Density is deliberately high but disciplined, never cramped: a 64px left icon rail carries primary
+navigation beside a compact 56px sticky utility header, the content column caps at 1560px, and
+cards use a flat 1px shadow so hundreds of numbers can sit side by side without visual noise. A one-click dark terminal variant keeps
 the same structure on deep navy (`#0B111A` canvas, `#131C2B` surface) with lightened blue/indigo
 accents. The brand mark is a faceted prism diamond in deep navy to bright blue, signalling the core
 metaphor: one undervalued name refracted into four value spectra.
@@ -180,8 +180,8 @@ metaphor: one undervalued name refracted into four value spectra.
 
 ### Buttons
 - 8px radius (`rounded-lg`), 1px slate border on white/subtle fills for utility buttons (language, theme, search); primary actions use Prism Blue or Ink fills with white text.
-- Nav items are text buttons: inactive transparent with secondary ink, active fills Prism Blue Soft with blue semibold text — no underline, no elevation.
-- Header utilities are compact (36px icon buttons, px-2.5/3 py-2 search pill with a bordered `Ctrl K` kbd chip). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
+- Rail nav items are 44px rounded-xl icon+label buttons: inactive transparent with secondary ink (surface-hover on hover), active fills Prism Blue Soft with blue semibold label — no underline, no elevation.
+- Header utilities are compact (px-3 py-1.5 search pill with a bordered `Ctrl K` kbd chip, bordered tier pill; locale/theme are 40×36px bordered buttons at the rail foot, repeated icon-only in the mobile header). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
 - Transitions are color/opacity only (~150ms); no scale, bounce, or shadow play. `prefers-reduced-motion` collapses motion to near-zero.
 
 ### Cards & Data Containers
@@ -190,9 +190,9 @@ metaphor: one undervalued name refracted into four value spectra.
 - Tables are borderless-row style: hairline row dividers in subtle slate, mono numerals right-aligned, sticky minimal headers in 11px uppercase muted ink.
 
 ### Navigation
-- Three-tier chrome: (1) 40px anchor-ETF ticker ribbon (label + 7 tickers, mono price, signed %, P/E — horizontally scrollable, never wraps), (2) 64px sticky blurred header with dual-logo lockup, icon nav, search, tier, language and theme controls, (3) mobile nav strip below 768px with horizontal scroll.
-- Active nav = Prism Blue Soft pill + blue semibold label + 16px Lucide icon. Brand lockup: 32px prism mark (28px mobile), 18px bold wordmark, 11px muted "Developed Value Terminal" subline.
-- A slim compliance footer closes every page: service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
+- Command-center chrome: (1) 64px left icon rail (`hidden md:flex`, sticky full-height, `border-r`): prism mark + hub icon at top, six 44px nav items (Lucide icon over a 9px label) in the middle, `EN`/`KO` and theme buttons at the bottom; (2) compact 56px sticky blurred header in the right column — on `/` an 18px bold page h1 + muted "Value Prism · Developed Value Terminal" subline, on other routes the bold wordmark + mono route pill (e.g. `/wire`), with search, tier, and mobile-only locale/theme controls at right; (3) text-only mobile nav strip below 768px with horizontal scroll. There is no ticker ribbon; anchor-ETF breadth lives in the Pulse KPI strip.
+- Active nav = Prism Blue Soft rounded-xl fill + blue semibold 9px label + 20px Lucide icon (inactive items use secondary ink and a surface-hover fill). Brand lockup: 32px prism mark in the rail (28px in the mobile header).
+- A slim compliance footer closes every page (mt-6, py-4): service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
 
 ### Inputs & Forms
 - Search/filter inputs: white or subtle fill, 1px default border, 8px radius, 14px text; focus ring is the global 2px blue outline.
@@ -208,7 +208,7 @@ metaphor: one undervalued name refracted into four value spectra.
 ## 5. Layout Principles
 
 ### Grid & Structure
-- Max content width 1560px, centered, with 16px mobile / 24px (`sm:px-6`) desktop gutters; main column padding 24px vertical.
+- Max content width 1560px, centered, with 16px mobile / 24px (`sm:px-6`) desktop gutters; main column padding 20px vertical (`py-5`).
 - Desktop-first 12-column card grids collapsing at 1280px (xl), 1024px (lg), 768px (md) to stacked full-width cards; tables scroll horizontally inside their card on small screens rather than reflowing.
 - Page vertical rhythm: header blocks (eyebrow + 24px title + muted subtitle) then 16-24px between card rows.
 

@@ -16,7 +16,7 @@ export function ValueScorecards({ security, sectorMedians }: ValueScorecardsProp
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <section
-        className="rounded-xl border p-5 space-y-3"
+        className="rounded-xl border p-4 space-y-3"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
       >
         <h2 className="text-sm font-bold" style={{ color: 'var(--ink-primary)' }}>
@@ -57,7 +57,7 @@ export function ValueScorecards({ security, sectorMedians }: ValueScorecardsProp
       </section>
 
       <section
-        className="rounded-xl border p-5 space-y-3"
+        className="rounded-xl border p-4 space-y-3"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
       >
         <div className="flex items-center justify-between">

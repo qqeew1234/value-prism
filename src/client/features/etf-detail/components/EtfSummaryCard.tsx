@@ -47,8 +47,8 @@ export function EtfSummaryCard({ etf }: EtfSummaryCardProps) {
           </div>
           <Link
             to={`/screener?etfs=${etf.ticker}`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white"
-            style={{ background: 'var(--accent-blue)' }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-opacity hover:opacity-90"
+            style={{ background: 'var(--ink-primary)', color: 'var(--bg-canvas)' }}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
             {t('etfDetail.openInScreener')}
@@ -65,7 +65,7 @@ export function EtfSummaryCard({ etf }: EtfSummaryCardProps) {
           { label: t('etfDetail.weightedPb'), value: formatMultiple(etf.weightedPb) },
           { label: t('etfDetail.indexedDeclared'), value: `${etf.indexedHoldingsCount} / ${etf.holdingsCount}` },
         ].map((kpi) => (
-          <div key={kpi.label} className="rounded-lg p-3 border" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
+          <div key={kpi.label} className="rounded-lg p-3 border" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)' }}>
             <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
               {kpi.label}
             </div>

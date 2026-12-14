@@ -18,7 +18,7 @@ export function HoldingsTable({ ticker, holdings }: HoldingsTableProps) {
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
       <div className="px-5 py-3.5 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
-        <h2 className="text-base font-bold">
+        <h2 className="text-sm font-bold">
           {ticker} {t('etfDetail.constituentsWord')} ({holdings.length})
         </h2>
         <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
@@ -27,53 +27,62 @@ export function HoldingsTable({ ticker, holdings }: HoldingsTableProps) {
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-sm">
+        <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr
-              className="border-b text-xs uppercase tracking-wider"
-              style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-muted)' }}
+              className="border-b text-[11px] uppercase tracking-wider"
+              style={{
+                background: 'var(--bg-surface-subtle)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--ink-muted)',
+                height: 36,
+              }}
             >
-              <th className="py-3 px-4 font-semibold">{t('etfDetail.thSecurity')}</th>
-              <th className="py-3 px-3 font-semibold text-right">{t('etfDetail.thWeight')}</th>
-              <th className="py-3 px-3 font-semibold text-right">Fwd P/E</th>
-              <th className="py-3 px-3 font-semibold text-right">P/B</th>
-              <th className="py-3 px-3 font-semibold text-right">{t('etfDetail.thYield')}</th>
-              <th className="py-3 px-3 font-semibold text-center">F-Score</th>
-              <th className="py-3 px-3 font-semibold text-center">{t('etfDetail.thOverlap')}</th>
-              <th className="py-3 px-4 font-semibold">{t('thesis.aiThesis')}</th>
+              <th className="py-2 px-4 font-semibold">{t('etfDetail.thSecurity')}</th>
+              <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">{t('etfDetail.thWeight')}</th>
+              <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">Fwd P/E</th>
+              <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">P/B</th>
+              <th className="py-2 px-3 font-semibold text-right whitespace-nowrap">{t('etfDetail.thYield')}</th>
+              <th className="py-2 px-3 font-semibold text-center whitespace-nowrap">F-Score</th>
+              <th className="py-2 px-3 font-semibold text-center whitespace-nowrap">{t('etfDetail.thOverlap')}</th>
+              <th className="py-2 px-4 font-semibold whitespace-nowrap">{t('thesis.aiThesis')}</th>
             </tr>
           </thead>
           <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {holdings.map((h) => {
               return (
-                <tr key={h.id} style={{ height: 52 }}>
-                  <td className="py-2.5 px-4">
-                    <Link to={`/stocks/${h.shareClassFigi}`} className="group block">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-num font-bold group-hover:underline" style={{ color: 'var(--accent-blue)' }}>
-                          {h.primaryListing.localTicker}
-                        </span>
-                        <span className="font-mono-num text-xs px-1.5 py-0.5 rounded" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
-                          {h.countryCode} · {h.primaryListing.mic}
-                        </span>
-                      </div>
-                      <div className="text-xs mt-0.5" style={{ color: 'var(--ink-secondary)' }}>
-                        {h.name} <span style={{ color: 'var(--ink-muted)' }}>· {h.gicsSector}</span>
-                      </div>
+                <tr key={h.id} className="hover:bg-[var(--bg-surface-subtle)] transition-colors" style={{ height: 38 }}>
+                  <td className="py-1.5 px-4 max-w-[340px]">
+                    <Link
+                      to={`/stocks/${h.shareClassFigi}`}
+                      className="group flex items-center gap-2 whitespace-nowrap overflow-hidden"
+                    >
+                      <span className="font-mono-num font-bold group-hover:underline shrink-0" style={{ color: 'var(--ink-primary)' }}>
+                        {h.primaryListing.localTicker}
+                      </span>
+                      <span className="truncate" style={{ color: 'var(--ink-secondary)' }}>
+                        {h.name}
+                      </span>
+                      <span
+                        className="font-mono-num text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                        style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-muted)' }}
+                      >
+                        {h.countryCode} · {h.primaryListing.mic}
+                      </span>
                     </Link>
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
+                  <td className="py-1.5 px-3 text-right font-mono-num font-bold whitespace-nowrap" style={{ color: 'var(--ink-primary)' }}>
                     {h.weightPct.toFixed(2)}%
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono-num">{formatMultiple(h.fwdPe)}</td>
-                  <td className="py-2.5 px-3 text-right font-mono-num">{formatMultiple(h.pbRatio)}</td>
-                  <td className="py-2.5 px-3 text-right font-mono-num font-semibold" style={{ color: 'var(--positive)' }}>
+                  <td className="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">{formatMultiple(h.fwdPe)}</td>
+                  <td className="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">{formatMultiple(h.pbRatio)}</td>
+                  <td className="py-1.5 px-3 text-right font-mono-num font-semibold whitespace-nowrap" style={{ color: 'var(--positive)' }}>
                     {h.shareholderYieldPct.toFixed(2)}%
                   </td>
-                  <td className="py-2.5 px-3 text-center font-mono-num font-bold">{h.piotroskiFScore}/9</td>
-                  <td className="py-2.5 px-3 text-center font-mono-num text-xs">{h.etfOverlapCount}/7</td>
-                  <td className="py-2.5 px-4">
-                    <ThesisBadge status={h.thesisStatus} />
+                  <td className="py-1.5 px-3 text-center font-mono-num font-bold whitespace-nowrap">{h.piotroskiFScore}/9</td>
+                  <td className="py-1.5 px-3 text-center font-mono-num whitespace-nowrap">{h.etfOverlapCount}/7</td>
+                  <td className="py-1.5 px-4 whitespace-nowrap">
+                    <ThesisBadge status={h.thesisStatus} compact />
                   </td>
                 </tr>
               );

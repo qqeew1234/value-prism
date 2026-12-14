@@ -20,7 +20,7 @@ export function RebalancingEvents({ ticker, diffs }: RebalancingEventsProps) {
     >
       <div className="flex items-center gap-2">
         <RefreshCw className="w-4 h-4" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
-        <h2 className="text-base font-bold">{ticker} {t('etfDetail.rebalancingEvents')}</h2>
+        <h2 className="text-sm font-bold">{ticker} {t('etfDetail.rebalancingEvents')}</h2>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {diffs.map((d) => (

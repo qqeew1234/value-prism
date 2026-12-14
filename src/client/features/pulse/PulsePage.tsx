@@ -4,6 +4,7 @@ import { usePulse } from './usePulse';
 import { BriefingCard } from './components/BriefingCard';
 import { CatalystWire } from './components/CatalystWire';
 import { FxStrip } from './components/FxStrip';
+import { KpiStatStrip } from './components/KpiStatStrip';
 import { MoversGrid } from './components/MoversGrid';
 import { RecentFilings } from './components/RecentFilings';
 import { SessionClocks } from './components/SessionClocks';
@@ -33,12 +34,15 @@ export function PulsePage() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* 6 Developed Exchange Session Clocks */}
-      <SessionClocks sessions={data.exchangeSessions} />
+    <div className="space-y-5">
+      {/* Integrated Exchange Sessions & ECB FX Reference Rates Strips */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <SessionClocks sessions={data.exchangeSessions} />
+        {data.fx && <FxStrip fx={data.fx} />}
+      </div>
 
-      {/* ECB FX Reference Rates Strip */}
-      {data.fx && <FxStrip fx={data.fx} />}
+      {/* KPI Stat Strip: anchor-ETF breadth + 1D leaders + top yielder */}
+      <KpiStatStrip topGainer={topGainers[0]} topDecliner={topDecliners[0]} topYielder={topYielders[0]} />
 
       {/* Main Grid: Treemap (left) + Daily Gemini 4 Rotation Brief (right) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

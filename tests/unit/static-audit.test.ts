@@ -161,7 +161,7 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(content).toMatch(/\/index\.html[\s\S]*?Cache-Control: public, max-age=0, must-revalidate/);
   });
 
-  it('has no yunyun.page floating widget and shows the hub mark only as a dual-logo header image', () => {
+  it('has no yunyun.page floating widget and shows the hub mark only as a rail brand image', () => {
     expect(YUNYUN_HUB_ORIGIN).toBe('https://yunyun.page');
 
     // The floating hub widget script must be gone entirely.
@@ -169,12 +169,9 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(html).not.toContain('https://yunyun.page/nav.js');
     expect(html).not.toContain('data-position="bottom-right"');
 
-    // Dual logo in the header brand: [Yunyun hub] | [current service], hub mark first,
-    // theme-switched (dark: logo-mark.svg, light: favicon.svg) and muted until hover.
-    // Both marks share the same dimensions — Standard preset at >=640px (32px logos,
-    // 18px divider and service name, gap-3), Compact below 640px (28px logos, 16px
-    // divider, text-base, gap-2) — separated by a CSS vertical divider, with text
-    // selection and dragging disabled on the whole lockup.
+    // Command-center rail brand (Stitch redesign): prism service mark on top,
+    // Yunyun hub mark img below it — theme-switched (dark: logo-mark.svg,
+    // light: favicon.svg), muted at opacity-[0.78] until hover, drag disabled.
     const appShell = fs.readFileSync(
       path.resolve(srcRoot, 'client/components/layout/AppShell.tsx'),
       'utf8',
@@ -182,31 +179,22 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     const hubHrefAt = appShell.indexOf('href="https://yunyun.page"');
     const serviceLinkAt = appShell.search(/<Link\s+to="\/"/);
     expect(hubHrefAt).toBeGreaterThanOrEqual(0);
-    expect(hubHrefAt).toBeLessThan(serviceLinkAt);
+    expect(serviceLinkAt).toBeGreaterThanOrEqual(0);
+    expect(serviceLinkAt).toBeLessThan(hubHrefAt);
     expect(appShell).toContain('aria-label="윤윤 서비스 허브로 이동"');
     expect(appShell).toContain("theme === 'dark'");
     expect(appShell).toContain("'https://yunyun.page/logo-mark.svg'");
     expect(appShell).toContain("'https://yunyun.page/favicon.svg'");
-    // Hub <img> and service <svg> carry identical width/height attributes and CSS sizes.
-    expect(appShell.match(/width="32"/g)).toHaveLength(2);
-    expect(appShell.match(/height="32"/g)).toHaveLength(2);
-    expect(appShell.match(/w-7 h-7 sm:w-8 sm:h-8/g)).toHaveLength(2);
-    expect(appShell).toContain("borderRadius: '6px'");
+    // Hub <img> is the compact 24px rail mark.
+    expect(appShell.match(/width="24"/g)).toHaveLength(1);
+    expect(appShell.match(/height="24"/g)).toHaveLength(1);
+    expect(appShell).toContain('block w-6 h-6 rounded');
     expect(appShell).toContain('opacity-[0.78]');
     expect(appShell).toContain('hover:opacity-100');
-    // CSS vertical divider replaces the former '/' text separator.
-    expect(appShell).toContain('aria-hidden="true"');
-    expect(appShell).toContain('h-4 sm:h-[18px]');
-    expect(appShell).toContain("width: '1px'");
-    expect(appShell).toContain("background: 'currentColor'");
-    expect(appShell).toContain('opacity: 0.2');
-    expect(appShell).not.toContain('opacity: 0.28');
-    // Service name sizing per preset, uniform lockup gaps, no select/drag.
-    expect(appShell).toContain('text-base sm:text-lg');
-    expect(appShell).toContain('gap-2 sm:gap-3');
+    // Rail is non-selectable chrome; hub link + img both disable dragging.
     expect(appShell).toContain('select-none');
     expect(appShell).toContain('[-webkit-user-drag:none]');
-    expect(appShell.match(/draggable=\{false\}/g)).toHaveLength(3);
+    expect(appShell.match(/draggable=\{false\}/g)).toHaveLength(2);
 
     // Only the hub logo <img> is allowed by the production CSP — no hub script, no
     // projects.json fetch, and no sibling-subdomain (*.yunyun.page) images.
