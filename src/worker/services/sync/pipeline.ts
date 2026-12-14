@@ -599,6 +599,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
         let attempted = 0;
         let visited = 0;
         let restrictedSkipped = 0;
+        let failedSymbols = 0;
         let barsPersisted = 0;
 
         while (attempted < maxCredits && visited < queue.length) {
@@ -624,11 +625,18 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
           attempted += 1;
 
           if (!result) {
-            // Credit cap hit or transient failure — stop chunk cleanly
+            // Credit cap / rate-limit exhausted (adapter returns null only
+            // for quota signals) — stop chunk cleanly. Per-symbol provider
+            // errors are reported as fetchFailed below and must not abort
+            // the stage: one invalid symbol used to stall the whole queue.
             break;
           }
           if (result.planRestricted) {
             restrictedSkipped += 1;
+            continue;
+          }
+          if (result.fetchFailed) {
+            failedSymbols += 1;
             continue;
           }
 
@@ -674,7 +682,7 @@ export async function runDailyUniverseSync(options: SyncPipelineOptions): Promis
           stage: 'quotes',
           status: quotesUpdated > 0 ? 'ok' : 'fallback',
           count: quotesUpdated,
-          detail: `Provider: ${provider.providerName} · ${etfCount} ETFs, ${lstCount} listings, ${barsPersisted} bars · credits ${quota.dailyUsed}/${quota.dailyCap} day${restrictedSkipped > 0 ? ` (${restrictedSkipped} plan-skipped)` : ''}`,
+          detail: `Provider: ${provider.providerName} · ${etfCount} ETFs, ${lstCount} listings, ${barsPersisted} bars · credits ${quota.dailyUsed}/${quota.dailyCap} day${restrictedSkipped > 0 ? ` (${restrictedSkipped} plan-skipped)` : ''}${failedSymbols > 0 ? ` (${failedSymbols} symbol failures)` : ''}`,
           durationMs: Date.now() - t0,
         });
       } else {

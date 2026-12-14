@@ -28,6 +28,8 @@ export interface MarketSeriesSyncResult {
   asOfUtcSec: number;
   provider: string;
   planRestricted?: boolean;
+  /** Per-symbol provider error (e.g. HTTP 404 invalid symbol). The caller must skip this symbol and continue the batch — unlike a `null` return, which signals quota/rate-limit exhaustion and stops the chunk. */
+  fetchFailed?: boolean;
 }
 
 export interface MarketQuote {
@@ -244,7 +246,37 @@ export class TwelveDataAdapter implements MarketDataProvider {
     const url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(params.symbol)}${micParam}&interval=1day&outputsize=${params.outputsize}&apikey=${encodeURIComponent(this.apiKey)}`;
     const res = await this.callFetch(url);
 
-    if (res.status === 403) {
+    // Parse the body even for HTTP error statuses: Twelve Data reports
+    // plan-gated symbols as HTTP 404 with a "Grow/Venture plan" message.
+    // Discarding the body on !res.ok conflated per-symbol failures with
+    // quota exhaustion (null) and aborted the whole sync stage on the
+    // first bad symbol.
+    const payload = (await res.json().catch(() => ({}))) as {
+      status?: string;
+      code?: number;
+      message?: string;
+      meta?: { currency?: string; symbol?: string };
+      values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }>;
+    };
+
+    const failedResult = (): MarketSeriesSyncResult => ({
+      mic: micUpper,
+      ticker: params.symbol,
+      listingId: params.listingId,
+      price: 0,
+      dayChangePct: 0,
+      currency: 'USD',
+      bars: [],
+      asOfUtcSec: Math.floor(Date.now() / 1000),
+      provider: this.providerName,
+      fetchFailed: true,
+    });
+
+    if (
+      res.status === 403 ||
+      payload.code === 403 ||
+      (payload.message && PLAN_RESTRICTED_PATTERN.test(payload.message))
+    ) {
       await markExchangePlanRestricted(this.cache, micUpper);
       return {
         mic: micUpper,
@@ -259,33 +291,12 @@ export class TwelveDataAdapter implements MarketDataProvider {
         planRestricted: true,
       };
     }
-    if (!res.ok) return null;
 
-    const payload = (await res.json()) as {
-      status?: string;
-      code?: number;
-      message?: string;
-      meta?: { currency?: string; symbol?: string };
-      values?: Array<{ datetime: string; open: string; high: string; low: string; close: string; volume?: string }>;
-    };
+    // Genuine rate-limit/quota exhaustion: null tells the caller to stop the chunk.
+    if (res.status === 429 || payload.code === 429) return null;
 
-    if (payload.status === 'error' || !payload.values || payload.values.length === 0) {
-      if (payload.code === 403 || (payload.message && PLAN_RESTRICTED_PATTERN.test(payload.message))) {
-        await markExchangePlanRestricted(this.cache, micUpper);
-        return {
-          mic: micUpper,
-          ticker: params.symbol,
-          listingId: params.listingId,
-          price: 0,
-          dayChangePct: 0,
-          currency: 'USD',
-          bars: [],
-          asOfUtcSec: Math.floor(Date.now() / 1000),
-          provider: this.providerName,
-          planRestricted: true,
-        };
-      }
-      return null;
+    if (!res.ok || payload.status === 'error' || !payload.values || payload.values.length === 0) {
+      return failedResult();
     }
 
     const bars: DailyBar[] = payload.values
@@ -304,7 +315,7 @@ export class TwelveDataAdapter implements MarketDataProvider {
       .filter((b) => Number.isFinite(b.close) && b.close > 0)
       .sort((a, b) => a.timestampSec - b.timestampSec);
 
-    if (bars.length === 0) return null;
+    if (bars.length === 0) return failedResult();
 
     const latest = bars[bars.length - 1];
     const prev = bars.length >= 2 ? bars[bars.length - 2] : null;

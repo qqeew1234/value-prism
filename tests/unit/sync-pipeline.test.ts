@@ -180,6 +180,53 @@ describe('6-Stage Daily Batch Sync Orchestrator', () => {
     expect(await cache.get('sync:twelvedata:cursor')).toBe('3');
   });
 
+  it('continues the quotes chunk past a per-symbol provider failure instead of aborting the stage', async () => {
+    const cache = new InMemoryCacheStore();
+    const tdFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('symbol=VTV')) {
+        // Real Twelve Data shape for an invalid/unsupported symbol (HTTP 404):
+        // previously returned null and broke the chunk on the first target.
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            code: 404,
+            message: '**symbol** or **figi** parameter is missing or invalid.',
+          }),
+          { status: 404 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          meta: { currency: 'USD' },
+          values: [
+            { datetime: '2026-12-04', open: '100.0', high: '102.0', low: '99.5', close: '101.50', volume: '1000000' },
+            { datetime: '2026-12-03', open: '99.0', high: '100.5', low: '98.5', close: '100.00', volume: '900000' },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const record = await runDailyUniverseSync({
+      env: { TWELVE_DATA_API_KEY: 'td-test-key', TWELVE_DATA_DAILY_CAP: '700', TWELVE_DATA_MINUTE_CAP: '7' },
+      triggerSource: 'manual_api',
+      stages: ['quotes'],
+      maxQuoteCredits: 3,
+      fetchImpl: tdFetch as unknown as typeof fetch,
+      cacheOverride: cache,
+    });
+
+    // Budget of 3 attempts: VTV fails (404), the next two targets succeed.
+    expect(record.status).toBe('completed');
+    expect(record.quotesUpdated).toBe(2);
+    expect(tdFetch).toHaveBeenCalledTimes(3);
+    expect(record.stepSummary[0].detail).toContain('1 symbol failures');
+    // Cursor advances past the failed symbol so tomorrow starts after it.
+    expect(await cache.get('sync:twelvedata:cursor')).toBe('3');
+  });
+
   it('skips unindexed securities in Option 2 (updateExistingOnly=true) while updating existing universe weights', async () => {
     const csv = [
       'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',

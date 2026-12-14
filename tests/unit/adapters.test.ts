@@ -417,6 +417,56 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     expect(quota.restrictedExchanges).toContain('XTKS');
   });
 
+  it('classifies Twelve Data HTTP 404s: invalid symbol => fetchFailed (continue), Grow-plan message => planRestricted, 429 => null (stop)', async () => {
+    const cache = new InMemoryCacheStore();
+    const tdFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('symbol=IWVL')) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            code: 404,
+            message: '**symbol** or **figi** parameter is missing or invalid.',
+          }),
+          { status: 404 },
+        );
+      }
+      if (url.includes('symbol=SHEL')) {
+        return new Response(
+          JSON.stringify({
+            status: 'error',
+            code: 404,
+            message: 'This symbol is available starting with the Grow or Venture plan.',
+          }),
+          { status: 404 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ status: 'error', code: 429, message: 'API rate limit exceeded' }),
+        { status: 429 },
+      );
+    });
+    const td = new TwelveDataAdapter('td-key', cache, tdFetch as unknown as typeof fetch, 700, 7);
+
+    // Invalid symbol (404 body previously discarded by the !res.ok early return):
+    // per-symbol failure, not quota-null and not an exchange-wide restriction.
+    const invalid = await td.fetchDailySeriesAndQuote({ symbol: 'IWVL', mic: 'XLON', listingId: 'etf-iwvl', outputsize: 5 });
+    expect(invalid).not.toBeNull();
+    expect(invalid?.fetchFailed).toBe(true);
+    expect(invalid?.planRestricted).toBeUndefined();
+    expect((await readMarketDataQuota(cache, 700, 7)).restrictedExchanges).not.toContain('XLON');
+
+    // Plan-gated symbol reported as HTTP 404 with a Grow message must classify
+    // as plan-restricted (and mark the MIC) instead of aborting the sync stage.
+    const gated = await td.fetchDailySeriesAndQuote({ symbol: 'SHEL', mic: 'XLON', listingId: 'lst-shel-xlon', outputsize: 5 });
+    expect(gated?.planRestricted).toBe(true);
+    expect((await readMarketDataQuota(cache, 700, 7)).restrictedExchanges).toContain('XLON');
+
+    // Genuine rate-limit exhaustion keeps the null (stop-the-chunk) semantics.
+    const limited = await td.fetchDailySeriesAndQuote({ symbol: 'MU', mic: 'XNAS', listingId: 'lst-mu-xnas', outputsize: 5 });
+    expect(limited).toBeNull();
+  });
+
   it('rejects HTML interstitial/WAF responses in fetchEtfHoldingsCsv instead of treating them as CSV', async () => {
     const htmlFetch = vi.fn().mockResolvedValue(
       new Response('<!DOCTYPE html><html><head><title>iShares</title></head></html>', {
