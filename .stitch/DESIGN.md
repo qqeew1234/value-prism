@@ -128,9 +128,9 @@ is a printed financial broadsheet crossed with an instrument panel — quiet, fa
 color spent only where it carries meaning: prism blue for navigation and links, indigo reserved
 exclusively for AI-generated content, green/red strictly for signed market movement.
 
-Density is deliberately high but disciplined, never cramped: every route keeps its Stitch header
-form (heights, lockups, ribbon placement), and the main navigation sits in a top menu row directly
-under each header at every width — the content column caps at 1560px, and
+Density is deliberately high but disciplined, never cramped: one global navigation bar (the Pulse
+header form) is pinned sticky to the top on every route, with per-route anchor-ETF ribbons below
+it — the content column caps at 1560px, and
 cards use a flat 1px shadow so hundreds of numbers can sit side by side without visual noise. A one-click dark terminal variant keeps
 the same structure on neutral zinc (`#09090B` canvas, `#111114` surface) with lightened blue/indigo
 accents. The brand mark is a faceted prism diamond in deep navy to bright blue (monochrome zinc in
@@ -181,8 +181,8 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
 
 ### Buttons
 - 8px radius (`rounded-lg`), 1px slate border on white/subtle fills for utility buttons (language, theme, search); primary actions use Prism Blue or Ink fills with white text.
-- Top menu items are 32px-high rounded-lg icon+label pills: inactive transparent with secondary ink (surface-hover on hover), active fills per route family (see Navigation) — no underline, no elevation.
-- Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip; tier pill bordered on Pulse, borderless on the compact/lockup headers; locale/theme are bordered buttons — 32px on compact headers, 36px on lockup headers, 36px in the Pulse header at every width). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
+- Top menu items are 32px-high rounded-lg icon+label pills: inactive transparent with secondary ink (surface-hover on hover), active = Prism Blue Soft fill with blue semibold label — no underline, no elevation.
+- Header utilities are compact (search pill with a bordered `Ctrl K` kbd chip, bordered tier pill, and 36px locale/theme bordered buttons at every width). All interactive elements get a 2px Prism Blue `:focus-visible` outline at 2px offset.
 - Transitions are color/opacity only (~150ms); no scale, bounce, or shadow play. `prefers-reduced-motion` collapses motion to near-zero.
 
 ### Cards & Data Containers
@@ -191,28 +191,21 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
 - Tables are borderless-row style: hairline row dividers in subtle slate, mono numerals right-aligned, sticky minimal headers in 11px uppercase muted ink.
 
 ### Navigation
-- Top menu row: the six primary items (Pulse, Screener, Compare, ETFs, Wire, Status) sit in a
-  44px menu row directly under every route's header row, sticky together with the header, at every
-  viewport width (horizontally scrollable on small screens). There are no left rails and no bottom
-  navigation bars. Items are icon+label pills; the active item fills Prism Blue Soft on Pulse and
-  the route's charcoal tone elsewhere (`#18181B`, `#27272A` on ETFs, `var(--accent-charcoal)` on
-  ETF detail/Wire, theme-dependent charcoal on Sync; Stock Workbench has no active item).
-- Every header leads with the common brand lockup at its left: hub mark linking to
-  `https://yunyun.page`, a 1px CSS vertical divider (`currentColor` at 0.2 opacity), then the
-  service prism + service name inside a single home link (`/`). Hub and service marks share one
-  size spec — Standard at ≥640px (32px logos, 18px divider, 18px name, 12px gaps) and Compact
-  below 640px (28px logos, 16px divider, 16px name, 8px gaps); the whole lockup disables text
-  selection and dragging. Header heights, padding, backgrounds and right-side utilities are
-  unchanged per route:
-  - `/` Pulse — 56px header (brand lockup only on the left — the page title is a screen-reader-only h1, never visible text; search, tier, locale and theme at right). No ribbon.
-  - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (brand lockup + mono route pill; compact utilities with Languages icon).
-  - `/compare` — ribbon + 64px header (brand lockup).
-  - `/stocks/:id` — ribbon + 40px header (brand lockup).
-  - `/etfs` — ribbon + 48px header (brand lockup).
-  - `/etfs/:ticker` — 48px header (brand lockup + anchor-ETF ribbon inline, P/E at xl only).
-  - `/wire` — 48px header (brand lockup + `/wire` pill; ribbon inline at xl without P/E).
-  - `/sync` — 48px header (brand lockup + `/sync`; xs ribbon inline).
-- Brand marks: blue prism in every lockup.
+- Global navigation bar: one sticky header (the Pulse form) is pinned to the top on every route —
+  a 56px row (common brand lockup at left; search, tier, locale and theme at right) over a 44px
+  menu row with the six primary items (Pulse, Screener, Compare, ETFs, Wire, Status) as icon+label
+  pills, horizontally scrollable on small screens. The active item fills Prism Blue Soft with a
+  blue semibold label on every route (Stock Workbench has no active item). The page title is a
+  screen-reader-only h1. There are no left rails, no bottom bars and no per-route headers.
+- The common brand lockup leads the global header: hub mark linking to `https://yunyun.page`, a
+  1px CSS vertical divider (`currentColor` at 0.2 opacity), then the service prism + service name
+  inside a single home link (`/`). Hub and service marks share one size spec — Standard at ≥640px
+  (32px logos, 18px divider, 18px name, 12px gaps) and Compact below 640px (28px logos, 16px
+  divider, 16px name, 8px gaps); the whole lockup disables text selection and dragging.
+- Anchor-ETF ribbons sit directly under the global header (they scroll away, unlike the pinned
+  header): standalone 40px strips on Screener/Compare/Stock Workbench/ETFs; inline strips on ETF
+  detail (P/E at xl only), Wire (at xl, without P/E) and Sync (xs sizes). Pulse has no ribbon.
+- Brand marks: blue prism in the lockup.
 - A slim compliance footer closes every page (mt-6, py-4): service/allowlist line, TradingView attribution, and the mandatory publisher's-exclusion disclaimer in 12px muted ink — this footer is part of the design system, not optional chrome.
 
 ### Inputs & Forms

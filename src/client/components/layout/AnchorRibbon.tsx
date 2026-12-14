@@ -126,7 +126,7 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
   }
 
   return (
-    <div className="flex items-center gap-4 whitespace-nowrap text-xs">
+    <div className="flex items-center gap-4 whitespace-nowrap text-xs min-w-0 overflow-x-auto">
       {label}
       {items}
     </div>

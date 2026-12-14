@@ -191,8 +191,9 @@ describe('Value Prism Static Compliance & Architecture Audit', () => {
     expect(shellChrome).toContain('block w-7 h-7 sm:w-8 sm:h-8');
     expect(shellChrome).toContain('opacity-[0.78]');
     expect(shellChrome).toContain('hover:opacity-100');
-    // The common lockup leads every route header (definition + usages).
-    expect(shellChrome.match(/BrandLockup/g)?.length).toBeGreaterThanOrEqual(6);
+    // The common lockup leads the one global header used on every route.
+    expect(shellChrome.match(/BrandLockup/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(shellChrome).toContain('export function GlobalHeader');
     // Lockup chrome is non-selectable; hub links + img disable dragging.
     expect(shellChrome).toContain('select-none');
     expect(shellChrome).toContain('[-webkit-user-drag:none]');

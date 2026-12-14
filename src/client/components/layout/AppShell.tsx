@@ -20,23 +20,12 @@ import {
 import { QuickSearchModal } from './QuickSearchModal';
 import { useQuickSearch } from './useQuickSearch';
 import { AnchorRibbon } from './AnchorRibbon';
-import {
-  BrandLockup,
-  HeaderUtilities,
-  LockupHeader,
-  RibbonHeader,
-  SyncHeader,
-  TopNav,
-  WireHeader,
-  WordmarkHeader,
-  type ShellChromeState,
-} from './ShellChrome';
+import { GlobalHeader, RibbonStrip, type ShellChromeState } from './ShellChrome';
 
 /**
- * Per-route headers from the Stitch screens (project 7216192704299864876,
- * Command Center redesign), with the main navigation unified as a top menu
- * row under each header (no left rails or bottom bars). Palette overrides
- * live in index.css under [data-shell="…"].
+ * One global navigation bar (the Pulse header form, sticky on every route)
+ * with per-route anchor-ETF ribbon strips below it. Palette overrides live
+ * in index.css under [data-shell="…"].
  */
 type ShellVariant =
   | 'pulse'
@@ -224,6 +213,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   const variant = shellVariantFor(path);
   const shellStyle = { background: 'var(--bg-canvas)', color: 'var(--ink-primary)' } as const;
 
+  const routeTitle =
+    path === '/'
+      ? t('shell.pulseTitle')
+      : path.startsWith('/screener')
+        ? t('nav.screener')
+        : path.startsWith('/compare')
+          ? t('nav.compare')
+          : path.startsWith('/stocks/')
+            ? t('route.workbench')
+            : path.startsWith('/etfs')
+              ? t('nav.etfs')
+              : path.startsWith('/wire')
+                ? t('nav.wire')
+                : path.startsWith('/sync')
+                  ? t('nav.syncStatus')
+                  : 'Page Not Found';
+
+  const globalHeader = <GlobalHeader chrome={chrome} title={routeTitle} />;
+
   const authBanner = authError ? (
     <div
       role="alert"
@@ -234,64 +242,25 @@ export function AppShell({ children }: { children: ReactNode }) {
     </div>
   ) : null;
 
-  const pulseHeader = (
-    <header
-      className="sticky top-0 z-30 border-b backdrop-blur-sm"
-      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-    >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <BrandLockup theme={theme} />
-          <h1 className="sr-only">{t('shell.pulseTitle')}</h1>
-        </div>
-        <HeaderUtilities variant="pulse" chrome={chrome} />
-      </div>
-      <TopNav variant="pulse" chrome={chrome} />
-    </header>
+  const mainPy6 = (
+    <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+  );
+  const mainPy5 = (
+    <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
   );
 
   let shell: ReactNode;
   switch (variant) {
     case 'screener':
-      shell = (
-        <div data-shell="screener" className="min-h-screen flex flex-col" style={shellStyle}>
-          <AnchorRibbon variant="standalone" />
-          <WordmarkHeader chrome={chrome} pillText={t('nav.screener')} />
-          {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
-          <ComplianceFooter />
-        </div>
-      );
-      break;
     case 'compare':
-      shell = (
-        <div data-shell="compare" className="min-h-screen flex flex-col" style={shellStyle}>
-          <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-16" navVariant="charcoal" />
-          {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
-          <ComplianceFooter />
-        </div>
-      );
-      break;
     case 'stocks':
-      shell = (
-        <div data-shell="stocks" className="min-h-screen flex flex-col" style={shellStyle}>
-          <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-10" navVariant="charcoal" />
-          {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
-          <ComplianceFooter />
-        </div>
-      );
-      break;
     case 'etfs':
       shell = (
-        <div data-shell="etfs" className="min-h-screen flex flex-col" style={shellStyle}>
+        <div data-shell={variant} className="min-h-screen flex flex-col" style={shellStyle}>
+          {globalHeader}
           <AnchorRibbon variant="standalone" />
-          <LockupHeader chrome={chrome} heightClass="h-12" navVariant="etfs" />
           {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          {mainPy6}
           <ComplianceFooter />
         </div>
       );
@@ -299,9 +268,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     case 'etf-detail':
       shell = (
         <div data-shell="etf-detail" className="min-h-screen flex flex-col" style={shellStyle}>
-          <RibbonHeader chrome={chrome} />
+          {globalHeader}
+          <RibbonStrip variant="inline" />
           {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+          {mainPy5}
           <ComplianceFooter />
         </div>
       );
@@ -309,9 +279,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     case 'wire':
       shell = (
         <div data-shell="wire" className="min-h-screen flex flex-col" style={shellStyle}>
-          <WireHeader chrome={chrome} />
+          {globalHeader}
+          <RibbonStrip variant="inline-compact" xlOnly />
           {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          {mainPy6}
           <ComplianceFooter />
         </div>
       );
@@ -319,9 +290,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     case 'sync':
       shell = (
         <div data-shell="sync" className="min-h-screen flex flex-col" style={shellStyle}>
-          <SyncHeader chrome={chrome} />
+          {globalHeader}
+          <RibbonStrip variant="inline-xs" />
           {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+          {mainPy6}
           <ComplianceFooter />
         </div>
       );
@@ -329,9 +301,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     default:
       shell = (
         <div data-shell="pulse" className="min-h-screen flex flex-col" style={shellStyle}>
-          {pulseHeader}
+          {globalHeader}
           {authBanner}
-          <main className="flex-1 max-w-[1560px] w-full mx-auto px-4 sm:px-6 py-5">{children}</main>
+          {mainPy5}
           <ComplianceFooter />
         </div>
       );

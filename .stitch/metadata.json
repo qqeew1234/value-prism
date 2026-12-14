@@ -1,7 +1,7 @@
 {
   "projectId": "7216192704299864876",
   "title": "Value Prism",
-  "Last Sync Time": "2026-12-14T17:22:52Z",
+  "Last Sync Time": "2026-12-14T17:30:48Z",
   "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
   "projectType": "PROJECT_DESIGN",
   "source": {
@@ -86,6 +86,7 @@
     "2026-12-15 (sync 2026-12-14T17:00:05Z): header brand lockups aligned to the common lockup spec (hub/service 1:1 attrs+CSS, CSS divider, drag/select prevention, Standard/Compact presets; wordmark-only headers linkified to /). Then, per user request, all left-side navigation moved to the top: rail/fixed/sticky side rails and mobile bottom bars removed, replaced by a unified 44px top menu row under each header (sticky with the header, horizontal scroll on mobile); Pulse locale/theme now always in the header. Route palettes, header forms, ribbons and page content unchanged.",
     "2026-12-15 (sync 2026-12-14T17:05:29Z): restoring the brand icons lost when the rails were removed — the common lockup (hub link + CSS divider + service prism/name home link, Standard/Compact presets) now leads every route header: Pulse (lockup + h1 page title), Screener (lockup + route pill), ETF detail (lockup + inline ribbon), Wire (lockup + /wire pill + ribbon), Sync (lockup + /sync + xs ribbon, mobile and desktop). Header heights, padding, backgrounds, ribbons and right-side utilities unchanged.",
     "2026-12-15 (sync 2026-12-14T17:20:23Z): removed the 'Developed Value Terminal' subline from under the service name in the common lockup (per user correction — the legacy two-line wordmark was carried over unintentionally when the lockup was restored to every header). Lockup is now single-line: hub mark, CSS divider, service prism + 'Value Prism' in one home link.",
-    "2026-12-15 (sync 2026-12-14T17:22:52Z): removed the visible 'Global Value Pulse' h1 next to the Pulse header lockup (per user correction); the title remains only as an sr-only h1 for semantics/SEO. Top menu's Pulse item and all other routes unchanged."
+    "2026-12-15 (sync 2026-12-14T17:22:52Z): removed the visible 'Global Value Pulse' h1 next to the Pulse header lockup (per user correction); the title remains only as an sr-only h1 for semantics/SEO. Top menu's Pulse item and all other routes unchanged.",
+    "2026-12-15 (sync 2026-12-14T17:30:48Z): the Pulse top bar is now the single global navigation bar pinned sticky on every route (lockup + utilities row over the 44px menu row, blue-soft active everywhere). Per-route headers (wordmark/lockup/compact variants, route pills, Language-icon utilities) replaced by the global header; their anchor-ETF ribbons remain as strips directly below it (standalone on screener/compare/stocks/etfs, inline on etf-detail, xl-only on wire, xs on sync). Route palettes and page content unchanged."
   ]
 }

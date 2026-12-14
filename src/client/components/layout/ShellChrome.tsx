@@ -1,13 +1,12 @@
 ﻿import type { RefObject } from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { Search, Sun, Moon, Languages, UserCheck, type LucideIcon } from 'lucide-react';
+import { Search, Sun, Moon, UserCheck, type LucideIcon } from 'lucide-react';
 import type { ThemeMode } from '@/client/lib/theme';
 import { AnchorRibbon } from './AnchorRibbon';
 
 /**
- * Per-route header chrome from the Stitch screens: header heights/content and
- * ribbon placement differ per route, while the main navigation is unified as
- * a top menu row under each header.
+ * Global header chrome: one sticky global navigation bar (Pulse form) on every
+ * route, with per-route anchor-ETF ribbon strips below it.
  */
 
 export interface ShellNavItem {
@@ -141,15 +140,12 @@ export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
   );
 }
 
-export type HeaderUtilitiesVariant = 'pulse' | 'screener' | 'lockup' | 'compact';
-
 export interface HeaderUtilitiesProps {
-  readonly variant: HeaderUtilitiesVariant;
   readonly chrome: ShellChromeState;
 }
 
-/** Search / tier / locale / theme utilities, sized per Stitch header variant. */
-export function HeaderUtilities({ variant, chrome }: HeaderUtilitiesProps) {
+/** Global header utilities: search pill, tier pill, locale and theme toggles. */
+export function HeaderUtilities({ chrome }: HeaderUtilitiesProps) {
   const {
     theme,
     locale,
@@ -169,200 +165,14 @@ export function HeaderUtilities({ variant, chrome }: HeaderUtilitiesProps) {
   } as const;
   const tierTitle = 'Cycle demo session tier: Guest → Free (5/day) → Pro (50/day)';
 
-  if (variant === 'pulse') {
-    return (
-      <div className="flex items-center gap-2.5">
-        <button
-          ref={searchTriggerRef}
-          type="button"
-          aria-haspopup="dialog"
-          onClick={onOpenSearch}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
-          style={{
-            background: 'var(--bg-surface-subtle)',
-            borderColor: 'var(--border-default)',
-            color: 'var(--ink-secondary)',
-          }}
-          aria-label="Open quick equity search"
-        >
-          <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline whitespace-nowrap">{searchLabel}</span>
-          <kbd
-            className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border whitespace-nowrap"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--ink-muted)',
-            }}
-          >
-            Ctrl K
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={onCycleTier}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
-          style={{ ...boxStyle, color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
-          title={tierTitle}
-        >
-          <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{tierLabel}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleLocale}
-          aria-label="Toggle UI language between English and Korean"
-          className="inline-flex items-center justify-center h-9 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          <span>{locale === 'en' ? 'EN' : 'KO'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          className="inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-        </button>
-      </div>
-    );
-  }
-
-  if (variant === 'screener') {
-    return (
-      <div className="flex items-center gap-2">
-        <button
-          ref={searchTriggerRef}
-          type="button"
-          aria-haspopup="dialog"
-          onClick={onOpenSearch}
-          className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer whitespace-nowrap transition-colors"
-          style={{
-            background: 'var(--bg-surface-subtle)',
-            borderColor: 'var(--border-default)',
-            color: 'var(--ink-secondary)',
-          }}
-          aria-label="Open quick equity search"
-        >
-          <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline whitespace-nowrap">{searchLabel}</span>
-          <kbd
-            className="hidden sm:inline px-1.5 py-0.5 text-[10px] font-mono-num rounded border whitespace-nowrap"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--ink-muted)',
-            }}
-          >
-            Ctrl K
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={onCycleTier}
-          className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-opacity hover:opacity-70"
-          style={{ color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
-          title={tierTitle}
-        >
-          <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{tierLabel}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleLocale}
-          aria-label="Toggle UI language between English and Korean"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          <Languages className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{locale === 'en' ? 'EN' : 'KO'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          className="inline-flex items-center justify-center w-8 h-8 rounded-lg border cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-        </button>
-      </div>
-    );
-  }
-
-  if (variant === 'lockup') {
-    return (
-      <div className="flex items-center gap-2">
-        <button
-          ref={searchTriggerRef}
-          type="button"
-          aria-haspopup="dialog"
-          onClick={onOpenSearch}
-          className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
-          style={{
-            background: 'var(--bg-surface-subtle)',
-            borderColor: 'var(--border-default)',
-            color: 'var(--ink-secondary)',
-          }}
-          aria-label="Open quick equity search"
-        >
-          <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline whitespace-nowrap">{searchLabel}</span>
-          <kbd
-            className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border whitespace-nowrap"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--ink-muted)',
-            }}
-          >
-            Ctrl K
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={onCycleTier}
-          className="hidden sm:inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-opacity hover:opacity-70"
-          style={{ color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
-          title={tierTitle}
-        >
-          <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{tierLabel}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleLocale}
-          aria-label="Toggle UI language between English and Korean"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          <Languages className="w-4 h-4" aria-hidden="true" />
-          <span>{locale === 'en' ? 'EN' : 'KO'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-          className="inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer transition-colors"
-          style={boxStyle}
-        >
-          {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
-        </button>
-      </div>
-    );
-  }
-
-  // compact (etf-detail / wire / sync headers)
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2.5">
       <button
         ref={searchTriggerRef}
         type="button"
         aria-haspopup="dialog"
         onClick={onOpenSearch}
-        className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs cursor-pointer whitespace-nowrap transition-colors"
+        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
         style={{
           background: 'var(--bg-surface-subtle)',
           borderColor: 'var(--border-default)',
@@ -370,8 +180,8 @@ export function HeaderUtilities({ variant, chrome }: HeaderUtilitiesProps) {
         }}
         aria-label="Open quick equity search"
       >
-        <Search className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden lg:inline whitespace-nowrap">{searchLabel}</span>
+        <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <span className="hidden sm:inline whitespace-nowrap">{searchLabel}</span>
         <kbd
           className="hidden sm:inline px-1.5 py-0.5 text-[11px] font-mono-num rounded border whitespace-nowrap"
           style={{
@@ -386,8 +196,8 @@ export function HeaderUtilities({ variant, chrome }: HeaderUtilitiesProps) {
       <button
         type="button"
         onClick={onCycleTier}
-        className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap transition-opacity hover:opacity-70"
-        style={{ color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
+        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
+        style={{ ...boxStyle, color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
         title={tierTitle}
       >
         <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -397,52 +207,34 @@ export function HeaderUtilities({ variant, chrome }: HeaderUtilitiesProps) {
         type="button"
         onClick={onToggleLocale}
         aria-label="Toggle UI language between English and Korean"
-        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-semibold cursor-pointer transition-colors"
+        className="inline-flex items-center justify-center h-9 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
         style={boxStyle}
       >
-        <Languages className="w-3.5 h-3.5" aria-hidden="true" />
         <span>{locale === 'en' ? 'EN' : 'KO'}</span>
       </button>
       <button
         type="button"
         onClick={onToggleTheme}
         aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-        className="inline-flex items-center justify-center w-8 h-8 rounded-md border cursor-pointer transition-colors"
+        className="inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer transition-colors"
         style={boxStyle}
       >
-        {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+        {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
       </button>
     </div>
   );
 }
 
-export type TopNavVariant = 'pulse' | 'charcoal' | 'etfs' | 'etf-detail' | 'wire' | 'sync';
-
 export interface TopNavProps {
-  readonly variant: TopNavVariant;
   readonly chrome: ShellChromeState;
 }
 
 /**
- * Main navigation as a top menu row directly under the header row (sticky
- * together with the header). Active styling follows each shell family:
- * Pulse = blue-soft, screener/compare/stocks = charcoal fills (etfs tone
- * #27272A, sync theme-dependent), etf-detail/wire = accent-charcoal.
+ * Global main navigation: a top menu row directly under the header row,
+ * sticky together with the global header on every route.
  */
-export function TopNav({ variant, chrome }: TopNavProps) {
-  const { theme, navItems } = chrome;
-  const activeStyle =
-    variant === 'pulse'
-      ? { background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' }
-      : variant === 'etfs'
-        ? { background: '#27272A', color: '#FFFFFF' }
-        : variant === 'etf-detail'
-          ? { background: 'var(--accent-charcoal)', color: theme === 'dark' ? '#09090B' : '#FFFFFF' }
-          : variant === 'wire'
-            ? { background: 'var(--accent-charcoal)', color: '#FFFFFF' }
-            : variant === 'sync'
-              ? { background: theme === 'dark' ? '#27272A' : '#18181B', color: '#FFFFFF' }
-              : { background: '#18181B', color: '#FFFFFF' };
+export function TopNav({ chrome }: TopNavProps) {
+  const activeStyle = { background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' };
 
   return (
     <nav
@@ -451,7 +243,7 @@ export function TopNav({ variant, chrome }: TopNavProps) {
       style={{ borderColor: 'var(--border-subtle)' }}
     >
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-11 flex items-center gap-1 overflow-x-auto">
-        {navItems.map(({ to, label, icon: Icon, end }) => (
+        {chrome.navItems.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -473,154 +265,49 @@ export function TopNav({ variant, chrome }: TopNavProps) {
   );
 }
 
-export interface LockupHeaderProps {
+export interface GlobalHeaderProps {
   readonly chrome: ShellChromeState;
-  readonly heightClass: string;
-  readonly navVariant: TopNavVariant;
+  readonly title: string;
 }
 
-/** Lockup header (compare h-16 / stocks h-10 / etfs h-12) with dual-logo brand. */
-export function LockupHeader({ chrome, heightClass, navVariant }: LockupHeaderProps) {
+/**
+ * Global navigation bar (Pulse form) pinned sticky to the top on every route:
+ * brand lockup + utilities row, then the top menu row. The page title stays
+ * screen-reader-only.
+ */
+export function GlobalHeader({ chrome, title }: GlobalHeaderProps) {
   return (
     <header
       className="sticky top-0 z-40 border-b backdrop-blur-sm"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
     >
-      <div
-        className={`max-w-[1560px] mx-auto px-4 sm:px-6 ${heightClass} flex items-center justify-between gap-4`}
-      >
-        <div className="flex items-center gap-6">
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
           <BrandLockup theme={chrome.theme} />
+          <h1 className="sr-only">{title}</h1>
         </div>
-        <HeaderUtilities variant="lockup" chrome={chrome} />
+        <HeaderUtilities chrome={chrome} />
       </div>
-      <TopNav variant={navVariant} chrome={chrome} />
+      <TopNav chrome={chrome} />
     </header>
   );
 }
 
-export interface WordmarkHeaderProps {
-  readonly chrome: ShellChromeState;
-  readonly pillText: string;
+export interface RibbonStripProps {
+  readonly variant: 'inline' | 'inline-compact' | 'inline-xs';
+  readonly xlOnly?: boolean;
 }
 
-/** h-12 wordmark + route pill header (screener). */
-export function WordmarkHeader({ chrome, pillText }: WordmarkHeaderProps) {
+/** Anchor-ETF ribbon strip directly under the global header (scrolls away). */
+export function RibbonStrip({ variant, xlOnly = false }: RibbonStripProps) {
   return (
-    <header
-      className="sticky top-0 z-40 border-b backdrop-blur-sm"
-      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+    <div
+      className={`border-b ${xlOnly ? 'hidden xl:block' : ''}`}
+      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
     >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <BrandLockup theme={chrome.theme} />
-          <span
-            className="text-xs font-mono-num px-2 py-0.5 rounded border"
-            style={{
-              background: 'var(--bg-surface-subtle)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--ink-muted)',
-            }}
-          >
-            {pillText}
-          </span>
-        </div>
-        <HeaderUtilities variant="screener" chrome={chrome} />
+      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center min-w-0">
+        <AnchorRibbon variant={variant} />
       </div>
-      <TopNav variant="charcoal" chrome={chrome} />
-    </header>
-  );
-}
-
-export interface RibbonHeaderProps {
-  readonly chrome: ShellChromeState;
-}
-
-/** h-12 header whose left side is the anchor-ETF ribbon (etf-detail). */
-export function RibbonHeader({ chrome }: RibbonHeaderProps) {
-  return (
-    <header
-      className="sticky top-0 z-30 border-b backdrop-blur-sm"
-      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-    >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <BrandLockup theme={chrome.theme} />
-          <AnchorRibbon variant="inline" />
-        </div>
-        <HeaderUtilities variant="compact" chrome={chrome} />
-      </div>
-      <TopNav variant="etf-detail" chrome={chrome} />
-    </header>
-  );
-}
-
-export interface WireHeaderProps {
-  readonly chrome: ShellChromeState;
-}
-
-/** h-12 wordmark + /wire pill + inline ribbon at xl (wire). */
-export function WireHeader({ chrome }: WireHeaderProps) {
-  return (
-    <header
-      className="sticky top-0 z-30 border-b backdrop-blur-sm"
-      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-    >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <BrandLockup theme={chrome.theme} />
-            <span
-              className="text-xs px-1.5 py-0.5 rounded font-mono-num font-semibold"
-              style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}
-            >
-              /wire
-            </span>
-          </div>
-          <span
-            aria-hidden="true"
-            className="hidden lg:block h-4 w-px shrink-0"
-            style={{ background: 'var(--border-default)' }}
-          />
-          <AnchorRibbon variant="inline-compact" />
-        </div>
-        <HeaderUtilities variant="compact" chrome={chrome} />
-      </div>
-      <TopNav variant="wire" chrome={chrome} />
-    </header>
-  );
-}
-
-export interface SyncHeaderProps {
-  readonly chrome: ShellChromeState;
-}
-
-/** h-12 header: mobile wordmark, desktop wordmark + /sync, xs ribbon (sync). */
-export function SyncHeader({ chrome }: SyncHeaderProps) {
-  return (
-    <header
-      className="sticky top-0 z-30 border-b backdrop-blur-sm"
-      style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-    >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-12 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4 min-w-0 overflow-x-auto">
-          <div className="flex items-center gap-2 shrink-0 md:hidden">
-            <BrandLockup theme={chrome.theme} />
-          </div>
-          <div
-            className="hidden md:flex items-center gap-2 shrink-0 pr-3 border-r"
-            style={{ borderColor: 'var(--border-default)' }}
-          >
-            <BrandLockup theme={chrome.theme} />
-            <span className="text-[11px] font-medium" style={{ color: 'var(--ink-muted)' }}>
-              /sync
-            </span>
-          </div>
-          <AnchorRibbon variant="inline-xs" />
-        </div>
-        <HeaderUtilities variant="compact" chrome={chrome} />
-      </div>
-      <TopNav variant="sync" chrome={chrome} />
-    </header>
+    </div>
   );
 }
