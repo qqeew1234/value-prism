@@ -206,7 +206,7 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
   unchanged per route:
   - `/` Pulse — 56px header (brand lockup + 18px bold h1 page title; search, tier, locale and theme at right). No ribbon.
   - `/screener` — standalone 40px anchor-ETF ribbon + 48px header (brand lockup + mono route pill; compact utilities with Languages icon).
-  - `/compare` — ribbon + 64px header (brand lockup with two-line wordmark).
+  - `/compare` — ribbon + 64px header (brand lockup).
   - `/stocks/:id` — ribbon + 40px header (brand lockup).
   - `/etfs` — ribbon + 48px header (brand lockup).
   - `/etfs/:ticker` — 48px header (brand lockup + anchor-ETF ribbon inline, P/E at xl only).
@@ -243,7 +243,7 @@ the Sync mobile header), signalling the core metaphor: one undervalued name refr
 
 ### Responsive Behavior & Touch
 - Breakpoints: 640px (sm, gutters/brand step-up; lockups switch Compact→Standard), 768px (md), 1024px (lg, multi-column grids), 1280px (xl, widest card splits). The top menu row stays at the top on mobile and scrolls horizontally instead of wrapping.
-- Below 640px the brand subline and search label hide; all touch targets stay ≥32px height with horizontal scroll instead of truncation for ribbons/nav/table overflow.
+- Below 640px the search label hides; all touch targets stay ≥32px height with horizontal scroll instead of truncation for ribbons/nav/table overflow.
 
 ## 6. Design System Notes for Stitch Generation
 

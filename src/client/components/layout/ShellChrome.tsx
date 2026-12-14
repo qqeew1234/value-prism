@@ -130,19 +130,11 @@ export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
         className="flex items-center gap-2 sm:gap-3 shrink-0 select-none [-webkit-user-drag:none]"
       >
         <PrismMarkBlue className="block w-7 h-7 sm:w-8 sm:h-8 shrink-0 select-none [-webkit-user-drag:none]" />
-        <span className="flex flex-col leading-tight whitespace-nowrap">
-          <span
-            className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap"
-            style={{ color: 'var(--ink-primary)' }}
-          >
-            Value Prism
-          </span>
-          <span
-            className="hidden sm:block text-[11px] font-medium whitespace-nowrap"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            Developed Value Terminal
-          </span>
+        <span
+          className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap"
+          style={{ color: 'var(--ink-primary)' }}
+        >
+          Value Prism
         </span>
       </Link>
     </div>
