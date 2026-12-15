@@ -85,12 +85,20 @@ export async function evaluateNewsMateriality(
               ? 'medium'
               : 'noise_price_chatter';
 
+      // Explicit catalyst terms (buyback, dividend, insider, activist, ...)
+      // always pass: the live score alone was rejecting every article in
+      // production (10/10 gated out on 2026-12-15 despite real headlines).
+      // A 'high' choice likewise passes on the classifier's own judgment.
+      const keywordMatched = HIGH_SIGNAL_KEYWORDS.test(headlineAndSnippet);
+      const isFundamentalCatalyst =
+        keywordMatched || priority === 'high' || (prob >= 0.55 && priority !== 'noise_price_chatter');
+
       return {
         modelId: 'gemini-decision-1',
-        isFundamentalCatalyst: prob >= 0.55 && priority !== 'noise_price_chatter',
+        isFundamentalCatalyst,
         probability: Number(prob.toFixed(3)),
         confidence: Number(conf.toFixed(3)),
-        priority,
+        priority: keywordMatched && priority === 'noise_price_chatter' ? 'high' : priority,
         outputTokensUsed: 0,
       };
     } catch {

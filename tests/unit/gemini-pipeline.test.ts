@@ -90,6 +90,29 @@ describe('Google Gemini pipeline with free-tier cascade routing', () => {
     expect(miss.isFundamentalCatalyst).toBe(false);
   });
 
+  it('passes explicit catalyst headlines even when the live gate scores them low', async () => {
+    const mockClients = {
+      isLive: true,
+      v1: {} as GeminiClients['v1'],
+      v1beta: {
+        decisions: {
+          create: vi.fn().mockResolvedValue({
+            answers: {
+              is_fundamental_catalyst: { type: 'noul', noul: 0.3, confidence: 0.7 },
+              catalyst_priority: { type: 'choice', choice: 'noise_price_chatter' },
+            },
+          }),
+        },
+      } as unknown as GeminiClients['v1beta'],
+    } as GeminiClients;
+
+    const hit = await evaluateNewsMateriality('Shell launches $3.5B buyback', mockClients, new InMemoryCacheStore());
+    expect(hit.isFundamentalCatalyst).toBe(true);
+    expect(hit.priority).toBe('high');
+    const miss = await evaluateNewsMateriality('Stock ticks up quietly', mockClients, new InMemoryCacheStore());
+    expect(miss.isFundamentalCatalyst).toBe(false);
+  });
+
   it('builds Batch JSONL for gemini-3.5-flash-lite and validates flattened Zod triage output', async () => {
     const jsonl = buildTriageBatchJsonl([
       {
