@@ -86,12 +86,16 @@ export async function evaluateNewsMateriality(
               : 'noise_price_chatter';
 
       // Explicit catalyst terms (buyback, dividend, insider, activist, ...)
-      // always pass: the live score alone was rejecting every article in
-      // production (10/10 gated out on 2026-12-15 despite real headlines).
-      // A 'high' choice likewise passes on the classifier's own judgment.
+      // always pass, and a 'high' choice passes on the classifier's own
+      // judgment: the raw noul threshold alone rejected every article in
+      // production (10/10 gated out on 2026-12-15). A 'medium' choice with a
+      // moderate score also passes — triage does the finer classification.
       const keywordMatched = HIGH_SIGNAL_KEYWORDS.test(headlineAndSnippet);
       const isFundamentalCatalyst =
-        keywordMatched || priority === 'high' || (prob >= 0.55 && priority !== 'noise_price_chatter');
+        keywordMatched ||
+        priority === 'high' ||
+        (priority === 'medium' && prob >= 0.35) ||
+        (prob >= 0.5 && priority !== 'noise_price_chatter');
 
       return {
         modelId: 'gemini-decision-1',
