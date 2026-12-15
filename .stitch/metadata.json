@@ -1,7 +1,7 @@
 {
   "projectId": "7216192704299864876",
   "title": "Value Prism",
-  "Last Sync Time": "2026-12-15T02:09:55Z",
+  "Last Sync Time": "2026-12-15T02:17:24Z",
   "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
   "projectType": "PROJECT_DESIGN",
   "source": {
@@ -91,7 +91,8 @@
     "2026-12-15 (sync 2026-12-14T17:42:58Z): killed per-navigation layout shift — scrollbar-gutter: stable on <html> (no horizontal jump when pages gain/lose a scrollbar), uniform top-menu font weight (active state no longer widens its pill and pushes neighbours), and scroll-to-top on route change.",
     "2026-12-15 (sync 2026-12-15T01:59:58Z): diagnosed stale Catalyst Wire (production clusters stuck at the 2026-12-05 seed; filings/FX/briefing fresh). Marketaux adapter always returned 0 articles and masked upstream failures as success: added filter_entities=true, a one-shot unfiltered fallback request when symbol chunks return nothing (pipeline entity-matches to the universe), and loud failures — persistent 429 or exhausted daily budget now throw so the sync stage reports error instead of a false 'no news' ok. Needs deploy + next/manual news_gemini sync to take effect.",
     "2026-12-15 (sync 2026-12-15T02:05:54Z): post-deploy manual news_gemini run ingested 4 articles but the materiality gate rejected all 4 — a misshaped/missing noul answer now falls back to the deterministic keyword gate instead of defaulting every article to a rejecting 0.5 (SDK types confirm the expected shape; fallback covers runtime drift).",
-    "2026-12-15 (sync 2026-12-15T02:09:55Z): second manual run ingested 10 articles yet the gate still rejected 10/10 (live scores below threshold / noise choice) — explicit catalyst keywords (buyback/dividend/insider/activist/guidance/...) and a live 'high' choice now pass the gate regardless of the noul score; only keyword-free noise headlines are rejected."
+    "2026-12-15 (sync 2026-12-15T02:09:55Z): second manual run ingested 10 articles yet the gate still rejected 10/10 (live scores below threshold / noise choice) — explicit catalyst keywords (buyback/dividend/insider/activist/guidance/...) and a live 'high' choice now pass the gate regardless of the noul score; only keyword-free noise headlines are rejected.",
+    "2026-12-15 (sync 2026-12-15T02:17:24Z): gate widened further (medium choice with prob>=0.35 passes) and verified end-to-end in production — manual news_gemini run clustered its first live item (IsoEnergy upsized financing, 2026-12-14, news-sync-*) ahead of the seed clusters on Pulse/Wire (9 total). Live volume is bounded by the free-tier budget (5 requests/run, rotated symbols, 48h window), so clusters accumulate gradually on weekday runs; persistent 429/daily-cap now surfaces as a stage error instead of a false ok."
     "2026-12-15 (sync 2026-12-15T01:49:45Z): full QA sweep of the global-header shell (8 routes × 1440/1280/1024/768/390/320px, sticky/lockup/console checks). Only failures were 320px horizontal overflows in the Pulse FX strip title row and the stock header title row (nowrap rows exceeding the card width); both now wrap. All viewports clean afterwards, dark-mode global header verified readable."
   ]
 }
