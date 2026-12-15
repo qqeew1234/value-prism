@@ -172,7 +172,7 @@ describe('Value Prism Hono Edge API Integration', () => {
     expect(wlRes.status).toBe(200);
   });
 
-  it('GET /api/sync/status and POST /api/jobs/sync execute batch sync and enforce SYNC_ADMIN_TOKEN', async () => {
+  it('GET /api/sync/status is read-only; batch triggers no longer exist on the Worker', async () => {
     const statusRes = await app.request('/api/sync/status');
     expect(statusRes.status).toBe(200);
     const statusBody = (await statusRes.json()) as {
@@ -182,42 +182,32 @@ describe('Value Prism Hono Edge API Integration', () => {
     };
     expect(statusBody.cronSchedule).toBe('0 6 * * 1-5');
     expect(statusBody.stages).toHaveLength(7);
+    // GitHub Actions runs the pipeline and writes D1/KV directly; with no
+    // recorded run on this fresh in-memory instance the adapters report the
+    // Actions executor / seeded fallbacks rather than Worker env keys.
+    expect(statusBody.adapters.marketData).toBe('github-actions-batch');
+    expect(statusBody.adapters.fx).toBe('frankfurter-ecb-live');
 
-    // Protected mode: reject missing/wrong token with 401
-    const unauthRes = await app.request(
-      '/api/jobs/sync',
-      {
+    // The old HTTP trigger endpoints are gone (404), token or not: batches
+    // are executed by scripts/run-sync-direct.ts on the Actions runner.
+    for (const path of ['/api/jobs/sync', '/api/jobs/ingest-holdings']) {
+      const res = await app.request(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-sync-token': 'wrong-token' },
         body: JSON.stringify({ stages: ['fx_ecb'] }),
-      },
-      { SYNC_ADMIN_TOKEN: 'super-secret-sync-token' },
-    );
-    expect(unauthRes.status).toBe(401);
-
-    // Valid token executes cleanly
-    const authRes = await app.request(
-      '/api/jobs/sync',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-sync-token': 'super-secret-sync-token' },
-        body: JSON.stringify({ stages: ['fx_ecb', 'daily_briefing'] }),
-      },
-      { SYNC_ADMIN_TOKEN: 'super-secret-sync-token' },
-    );
-    expect(authRes.status).toBe(200);
-    const syncBody = (await authRes.json()) as { status: string; briefingsUpdated: number; fxUpdated: number };
-    expect(syncBody.status).toBe('completed');
-    expect(syncBody.fxUpdated).toBeGreaterThan(0);
-    expect(syncBody.briefingsUpdated).toBe(1);
+      });
+      expect(res.status, path).toBe(404);
+    }
   });
 
   it('GET /api/sync/health reports per-source status and last sync time without leaking secrets or caching', async () => {
+    // Batch/provider keys are no longer Worker env at all: even if a stale
+    // binding carried them, the handler must ignore and never echo them.
     const res = await app.request('/api/sync/health', undefined, {
       GEMINI_ENABLED: 'false',
       TWELVE_DATA_API_KEY: 'twelve-secret-marker',
       MARKETAUX_API_KEY: 'marketaux-secret-marker',
-    } as Env);
+    } as unknown as Env);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toContain('no-store');
     expect(res.headers.get('x-cache')).toBeNull();
@@ -456,7 +446,7 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(body.tierDowngraded).toBe(false);
   });
 
-  it('fails closed on POST /api/jobs/sync when production runs without SYNC_ADMIN_TOKEN', async () => {
+  it('POST /api/jobs/sync is 404 in production (no Worker-side batch trigger exists)', async () => {
     const res = await app.request(
       '/api/jobs/sync',
       {
@@ -466,9 +456,9 @@ describe('Production Security Hardening (fail-closed guards)', () => {
       },
       { ENVIRONMENT: 'production' },
     );
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(404);
     const body = (await res.json()) as { code: string };
-    expect(body.code).toBe('SYNC_TOKEN_REQUIRED');
+    expect(body.code).toBe('NOT_FOUND');
   });
 
   it('returns a JSON 404 with security headers for unknown API routes', async () => {
@@ -557,7 +547,7 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(meBody.geminiEnabled).toBe(false);
   });
 
-  it('mutation endpoints purge both L1 and KV HTTP caches while preserving unrelated KV keys', async () => {
+  it('serves KV-tier cached public GETs over a bound KV namespace', async () => {
     const kvStore = new Map<string, string>();
     const fakeKv = {
       get: async (key: string) => kvStore.get(key) ?? null,
@@ -584,18 +574,11 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(second.headers.get('x-cache')).toBe('HIT');
 
     kvStore.set('gemini:model:gemini-4-hydrogen:2026-12-10', '3');
-    const syncRes = await kvApp.request(
-      '/api/jobs/sync',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stages: ['fx_ecb'] }) },
-      env,
-    );
-    expect(syncRes.status).toBe(200);
-    // KV HTTP-cache entries purged; unrelated model-usage keys preserved.
-    expect([...kvStore.keys()].some((k) => k.startsWith('http-cache:'))).toBe(false);
+    // HTTP-cache purge on batch completion now happens in the GitHub Actions
+    // direct runner (scripts/run-sync-direct.ts), not on the Worker; here we
+    // only assert the KV tier holds the cached GET and unrelated keys survive.
+    expect([...kvStore.keys()].some((k) => k.startsWith('http-cache:'))).toBe(true);
     expect(kvStore.get('gemini:model:gemini-4-hydrogen:2026-12-10')).toBe('3');
-
-    const third = await kvApp.request('/api/pulse', undefined, env);
-    expect(third.headers.get('x-cache')).toBe('MISS');
   });
 
   it('GET /api/etfs/overlap and POST /api/etfs/xray return valid overlap matrix and look-through breakdowns', async () => {
@@ -700,51 +683,12 @@ describe('Production Security Hardening (fail-closed guards)', () => {
     expect(barsBody.benchmarkSeries?.points.length).toBeGreaterThan(50);
   });
 
-  it('POST /api/jobs/ingest-holdings ingests validated CSVs, rejects HTML (422), and enforces SYNC_ADMIN_TOKEN', async () => {
-    const validCsv = [
-      'Ticker,Name,Sector,Asset Class,Market Value,Weight (%),Quantity,Price,Location,Exchange,Currency,ISIN',
-      'INGA,"ING GROEP NV",Financials,Equity,"85,000,000.00",1.92,"5,500,000",15.42,"Netherlands","Euronext Amsterdam",EUR,NL0011821202',
-      'BABA,"ALIBABA GROUP",Consumer Discretionary,Equity,"20,000,000.00",0.40,"200,000",100,"China","Shanghai Stock Exchange",CNY,KYG017191142',
-    ].join('\n');
-
-    const okRes = await app.request('/api/jobs/ingest-holdings', {
+  it('POST /api/jobs/ingest-holdings no longer exists (CSV ingest runs in GitHub Actions)', async () => {
+    const res = await app.request('/api/jobs/ingest-holdings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv }, updateExistingOnly: true }),
+      body: JSON.stringify({ holdingsCsvByEtf: { IWVL: 'Ticker,Name\nINGA,x' }, updateExistingOnly: true }),
     });
-    expect(okRes.status).toBe(200);
-    const okBody = (await okRes.json()) as { status: string; allowlistRejected: number; stepSummary: Array<{ count: number }> };
-    expect(okBody.status).toBe('completed');
-    expect(okBody.allowlistRejected).toBe(1);
-    expect(okBody.stepSummary[0].count).toBe(1);
-
-    const htmlRes = await app.request('/api/jobs/ingest-holdings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ holdingsCsvByEtf: { IWVL: '<!DOCTYPE html><html><body>Access Denied</body></html>' } }),
-    });
-    expect(htmlRes.status).toBe(422);
-
-    const prodNoToken = await app.request(
-      '/api/jobs/ingest-holdings',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv } }),
-      },
-      { ENVIRONMENT: 'production' } as Env,
-    );
-    expect(prodNoToken.status).toBe(503);
-
-    const badToken = await app.request(
-      '/api/jobs/ingest-holdings',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-sync-token': 'wrong' },
-        body: JSON.stringify({ holdingsCsvByEtf: { IWVL: validCsv } }),
-      },
-      { SYNC_ADMIN_TOKEN: 'expected-secret' } as Env,
-    );
-    expect(badToken.status).toBe(401);
+    expect(res.status).toBe(404);
   });
 });

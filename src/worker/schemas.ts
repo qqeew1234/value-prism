@@ -7,40 +7,6 @@ export const AuthSessionBodySchema = z.object({
   tier: z.enum(['free', 'pro']).default('free'),
 });
 
-export const SyncJobBodySchema = z.object({
-  stages: z
-    .array(
-      z.enum([
-        'etf_holdings',
-        'fx_ecb',
-        'quotes',
-        'filings',
-        'news_gemini',
-        'value_trap_refresh',
-        'daily_briefing',
-      ]),
-    )
-    .optional(),
-  maxReportsRefresh: z.number().int().min(1).max(10).default(3),
-  maxQuoteCredits: z.number().int().min(1).max(20).default(7),
-  enableLiveEtfCsvFetch: z.boolean().optional(),
-  updateExistingOnly: z.boolean().default(true),
-});
-
-export const IngestHoldingsBodySchema = z.object({
-  // partialRecord: payloads legitimately carry a subset of the 7 anchor ETFs.
-  // (Zod v4's z.record(enum, ...) would require every enum key to be present.)
-  holdingsCsvByEtf: z
-    .partialRecord(
-      z.enum(['IWVL', 'XDEV', 'EFV', 'VLUE', 'VTV', 'DFIV', 'AVDV']),
-      z.string().min(20).max(6_000_000),
-    )
-    .refine((obj) => Object.keys(obj).length > 0, {
-      message: 'At least one ETF CSV payload is required',
-    }),
-  updateExistingOnly: z.boolean().default(true),
-});
-
 export const ScreenerParamsSchema = z.object({
   countries: z.string().optional(),
   sectors: z.string().optional(),

@@ -5,13 +5,16 @@
   "compatibility_date": "2026-12-06",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
+    // Runtime display flag only: the batch pipeline runs in GitHub Actions
+    // (scripts/run-sync-direct.ts) with GitHub Secrets, so provider keys are
+    // intentionally absent from the Worker. GEMINI_ENABLED tells clients that
+    // AI content is being published by that batch.
     "GEMINI_ENABLED": "true",
-    "ENABLE_LIVE_ETF_CSV": "false",
     // Fail-closed default: deployed edges run as production unless a local
     // `.dev.vars` (which overrides `vars`) explicitly sets development. This
-    // keeps Secure cookies, the SESSION_SECRET guard, sync-token enforcement,
-    // and the strict production CSP active on every deploy path — including
-    // a bare `wrangler deploy` — instead of depending on `--var` overrides.
+    // keeps Secure cookies, the SESSION_SECRET guard, and the strict
+    // production CSP active on every deploy path — including a bare
+    // `wrangler deploy` — instead of depending on `--var` overrides.
     "ENVIRONMENT": "production"
   },
   "assets": {

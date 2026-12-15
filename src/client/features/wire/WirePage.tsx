@@ -7,15 +7,14 @@ import { WireHeader } from './components/WireHeader';
 import { WireNewsList } from './components/WireNewsList';
 
 /**
- * Wire feature composition root. State/data live in useWire; the manual-sync
- * button visibility rule (hidden when token-protected) is enforced in WireHeader.
+ * Wire feature composition root. State/data live in useWire; batches run in
+ * GitHub Actions, so WireHeader is title-only.
  */
 export function WirePage() {
   const wire = useWire();
   const {
     data,
     syncStatus,
-    syncing,
     regime,
     setRegime,
     catalystType,
@@ -26,16 +25,11 @@ export function WirePage() {
     wireError,
     syncMessage,
     loadWire,
-    handleManualSync,
   } = wire;
 
   return (
     <div className="space-y-5">
-      <WireHeader
-        tokenProtected={syncStatus?.tokenProtected}
-        syncing={syncing}
-        onManualSync={() => void handleManualSync()}
-      />
+      <WireHeader />
 
       {syncMessage && (
         <p

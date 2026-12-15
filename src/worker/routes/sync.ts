@@ -1,18 +1,50 @@
-import type { SyncStoreEvidence } from '@/shared/types';
+import type { SyncRunRecord, SyncStage, SyncStageResult } from '@/shared/types';
 import { logStructured } from '../lib/logger';
-import { authorizeSyncTrigger } from '../lib/requestAuth';
-import type { InMemoryCacheStore } from '../lib/cache';
-import { invalidateHttpCaches } from '../middleware/cache';
-import { createMarketDataProvider, readMarketDataQuota } from '../services/market-data';
+import { DEFAULT_TWELVE_DATA_DAILY_CAP, DEFAULT_TWELVE_DATA_MINUTE_CAP, readMarketDataQuota } from '../services/market-data';
 import { getGeminiMode, isGeminiEnabled } from '../services/gemini/client';
-import { ALL_SYNC_STAGES, runDailyUniverseSync } from '../services/sync/pipeline';
+import { ALL_SYNC_STAGES } from '../services/sync/pipeline';
 import { buildSyncHealthReport } from '../services/sync/health';
-import { IngestHoldingsBodySchema, SyncJobBodySchema } from '../schemas';
-import { cacheOf, repoOf, twelveDataCaps, type ApiApp } from './helpers';
+import { cacheOf, repoOf, type ApiApp } from './helpers';
 
-// The single isolate-local L1 cache instance is owned by index.ts and injected here so
-// job handlers can purge exactly the store the HTTP cache middleware reads from.
-export function registerSyncRoutes(app: ApiApp, l1HttpCache: InMemoryCacheStore): void {
+/**
+ * Read-only sync status for the /sync page and Wire strip.
+ *
+ * The batch pipeline itself no longer runs on this Worker: GitHub Actions
+ * (sync-daily.yml / sync-ishares-csv.yml) executes it on a runner and writes
+ * D1/KV directly, and there is no HTTP trigger endpoint to protect. Provider
+ * configuration is therefore derived from recorded runs + stored-data
+ * evidence instead of Worker env keys, which no longer exist here.
+ */
+function latestStageResult(runs: SyncRunRecord[], stage: SyncStage): SyncStageResult | undefined {
+  for (const run of runs) {
+    const result = run.stepSummary.find((s) => s.stage === stage);
+    if (result) return result;
+  }
+  return undefined;
+}
+
+function stageAttempted(runs: SyncRunRecord[], stage: SyncStage): boolean {
+  return latestStageResult(runs, stage) !== undefined;
+}
+
+/** Gemini mode as exercised by the most recent recorded AI stages. */
+function derivedGeminiMode(env: { GEMINI_ENABLED?: string } | undefined, runs: SyncRunRecord[]) {
+  if (!isGeminiEnabled(env)) return 'disabled' as const;
+  const trap = latestStageResult(runs, 'value_trap_refresh');
+  const briefing = latestStageResult(runs, 'daily_briefing');
+  if (trap?.status === 'ok' || briefing?.status === 'ok') return 'live-api' as const;
+  if (trap || briefing) return 'deterministic-fallback' as const;
+  return getGeminiMode(env);
+}
+
+/** Quotes stage detail embeds the provider name ("Provider: X · …"). */
+function derivedMarketDataProvider(runs: SyncRunRecord[]): string {
+  const detail = latestStageResult(runs, 'quotes')?.detail ?? '';
+  const match = /^Provider:\s*([^·]+?)(?:\s*·|$)/.exec(detail);
+  return match?.[1]?.trim() || 'github-actions-batch';
+}
+
+export function registerSyncRoutes(app: ApiApp): void {
   app.get('/api/sync/status', async (c) => {
     const repo = repoOf(c);
     const cache = cacheOf(c);
@@ -28,26 +60,31 @@ export function registerSyncRoutes(app: ApiApp, l1HttpCache: InMemoryCacheStore)
         latestCached = null;
       }
     }
-    const provider = createMarketDataProvider(c.env ?? {}, cache);
-    const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
-    const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
+    const cachedRun =
+      latestCached && typeof latestCached === 'object' && Array.isArray((latestCached as SyncRunRecord).stepSummary)
+        ? [latestCached as SyncRunRecord]
+        : [];
+    const runs = recentRuns.length > 0 ? recentRuns : cachedRun;
+    const marketDataQuota = await readMarketDataQuota(cache, DEFAULT_TWELVE_DATA_DAILY_CAP, DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const geminiMode = derivedGeminiMode(c.env, runs);
+    const holdingsDetail = latestStageResult(runs, 'etf_holdings')?.detail ?? '';
+    const hasNewsSuccess = latestStageResult(runs, 'news_gemini')?.status === 'ok';
 
     return c.json({
       cronSchedule: '0 6 * * 1-5',
       stages: ALL_SYNC_STAGES,
-      tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
       geminiEnabled: isGeminiEnabled(c.env),
       marketDataQuota,
       adapters: {
-        etfHoldings: c.env?.SEC_EDGAR_USER_AGENT?.includes('@')
+        etfHoldings: holdingsDetail.includes('SEC N-PORT')
           ? 'sec-nport-live + actions-csv-ingest'
           : 'actions-csv-ingest',
         fx: 'frankfurter-ecb-live',
-        marketData: provider.providerName,
-        news: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
-        secEdgar: c.env?.SEC_EDGAR_USER_AGENT ? 'configured' : 'seeded-fallback',
-        japanEdinet: c.env?.EDINET_API_KEY ? 'edinet-v2-live' : 'seeded-fallback',
-        gemini: getGeminiMode(c.env),
+        marketData: derivedMarketDataProvider(runs),
+        news: hasNewsSuccess ? 'marketaux-live' : 'seeded-fallback',
+        secEdgar: stageAttempted(runs, 'filings') ? 'configured' : 'seeded-fallback',
+        japanEdinet: stageAttempted(runs, 'filings') ? 'edinet-v2-live' : 'seeded-fallback',
+        gemini: geminiMode,
       },
       latestRun: recentRuns[0] ?? latestCached,
       recentRuns,
@@ -60,10 +97,8 @@ export function registerSyncRoutes(app: ApiApp, l1HttpCache: InMemoryCacheStore)
   app.get('/api/sync/health', async (c) => {
     const repo = repoOf(c);
     const cache = cacheOf(c);
-    const provider = createMarketDataProvider(c.env ?? {}, cache);
-    const { dailyCap: tdDailyCap, minuteCap: tdMinCap } = twelveDataCaps(c.env);
 
-    const emptyEvidence = (): SyncStoreEvidence => ({
+    const emptyEvidence = (): Awaited<ReturnType<typeof repo.getSyncEvidence>> => ({
       fxAsOfDate: null,
       latestFilingAtByRegime: {},
       filingCountByRegime: {},
@@ -77,7 +112,7 @@ export function registerSyncRoutes(app: ApiApp, l1HttpCache: InMemoryCacheStore)
     });
 
     let recentRuns: Awaited<ReturnType<typeof repo.getRecentSyncRuns>> = [];
-    let evidence: SyncStoreEvidence = emptyEvidence();
+    let evidence = emptyEvidence();
     let storageError: string | undefined;
     try {
       [recentRuns, evidence] = await Promise.all([repo.getRecentSyncRuns(10), repo.getSyncEvidence()]);
@@ -98,96 +133,44 @@ export function registerSyncRoutes(app: ApiApp, l1HttpCache: InMemoryCacheStore)
       }
     }
 
-    const marketDataQuota = await readMarketDataQuota(cache, tdDailyCap, tdMinCap);
+    const marketDataQuota = await readMarketDataQuota(cache, DEFAULT_TWELVE_DATA_DAILY_CAP, DEFAULT_TWELVE_DATA_MINUTE_CAP);
+    const filingsAttempted = stageAttempted(recentRuns, 'filings');
+    const hasSecEdgar = filingsAttempted && (evidence.filingCountByRegime['SEC_EDGAR'] ?? 0) > 0;
+    const hasEdinet = filingsAttempted && (evidence.filingCountByRegime['JP_EDINET'] ?? 0) > 0;
+    const hasMarketaux = latestStageResult(recentRuns, 'news_gemini')?.status === 'ok';
+    const holdingsDetail = latestStageResult(recentRuns, 'etf_holdings')?.detail ?? '';
+    const geminiMode = derivedGeminiMode(c.env, recentRuns);
 
     const report = buildSyncHealthReport({
       now: new Date(),
       recentRuns,
       evidence,
-      // GitHub Actions schedules (sync-daily.yml 06:00 stage-by-stage, sync-ishares-csv.yml 06:30),
-      // not Cloudflare Worker Cron - the workflows call POST /api/jobs/sync and /api/jobs/ingest-holdings.
+      // GitHub Actions schedules (sync-daily.yml 06:00 stage-by-stage, sync-ishares-csv.yml 06:30)
+      // and writes D1/KV directly from the runner — there is no Worker cron or trigger endpoint.
       cronSchedule: '0 6 * * 1-5 · 30 6 * * 1-5',
-      tokenProtected: Boolean(c.env?.SYNC_ADMIN_TOKEN),
       environment: c.env?.ENVIRONMENT ?? 'development',
       config: {
         hasDb: Boolean(c.env?.DB),
         hasKv: Boolean(c.env?.VALUE_PRISM_KV),
         storageError,
-        marketDataProvider: provider.providerName,
-        etfHoldingsProvider: c.env?.SEC_EDGAR_USER_AGENT?.includes('@')
+        marketDataProvider: derivedMarketDataProvider(recentRuns),
+        etfHoldingsProvider: holdingsDetail.includes('SEC N-PORT')
           ? 'sec-nport-live + actions-csv-ingest'
           : 'actions-csv-ingest',
-        secEdgarProvider: c.env?.SEC_EDGAR_USER_AGENT ? 'configured' : 'seeded-fallback',
-        japanEdinetProvider: c.env?.EDINET_API_KEY ? 'edinet-v2-live' : 'seeded-fallback',
-        newsProvider: c.env?.MARKETAUX_API_KEY ? 'marketaux-live' : 'seeded-fallback',
-        geminiMode: getGeminiMode(c.env),
-        hasSecEdgar: Boolean(c.env?.SEC_EDGAR_USER_AGENT?.includes('@')),
-        hasEdinet: Boolean(c.env?.EDINET_API_KEY),
-        hasMarketaux: Boolean(c.env?.MARKETAUX_API_KEY),
-        hasOpenFigi: Boolean(c.env?.OPENFIGI_API_KEY),
-        hasLiveEtfCsv: c.env?.ENABLE_LIVE_ETF_CSV === 'true',
+        secEdgarProvider: hasSecEdgar ? 'configured' : 'seeded-fallback',
+        japanEdinetProvider: hasEdinet ? 'edinet-v2-live' : 'seeded-fallback',
+        newsProvider: hasMarketaux ? 'marketaux-live' : 'seeded-fallback',
+        geminiMode,
+        hasSecEdgar,
+        hasEdinet,
+        hasMarketaux,
+        hasOpenFigi: false,
+        hasHoldingsIngest: stageAttempted(recentRuns, 'etf_holdings'),
         marketDataQuota,
       },
     });
 
     c.header('Cache-Control', 'no-store');
     return c.json(report);
-  });
-
-  app.post('/api/jobs/sync', async (c) => {
-    const unauthorized = await authorizeSyncTrigger(c, 'batch sync');
-    if (unauthorized) return unauthorized;
-
-    const rawBody = await c.req.json().catch(() => ({}));
-    const parsed = SyncJobBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid sync job parameters', issues: parsed.error.issues }, 400);
-    }
-
-    const result = await runDailyUniverseSync({
-      env: c.env ?? {},
-      triggerSource: 'manual_api',
-      stages: parsed.data.stages,
-      maxReportsRefresh: parsed.data.maxReportsRefresh,
-      maxQuoteCredits: parsed.data.maxQuoteCredits,
-      enableLiveEtfCsvFetch: parsed.data.enableLiveEtfCsvFetch,
-      updateExistingOnly: parsed.data.updateExistingOnly,
-    });
-    await invalidateHttpCaches(l1HttpCache, c.env?.VALUE_PRISM_KV);
-
-    return c.json(result);
-  });
-
-  app.post('/api/jobs/ingest-holdings', async (c) => {
-    const unauthorized = await authorizeSyncTrigger(c, 'holdings ingestion');
-    if (unauthorized) return unauthorized;
-
-    const rawBody = await c.req.json().catch(() => ({}));
-    const parsed = IngestHoldingsBodySchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid holdings CSV payload', issues: parsed.error.issues }, 400);
-    }
-
-    for (const [ticker, csv] of Object.entries(parsed.data.holdingsCsvByEtf)) {
-      const head = csv.trimStart().slice(0, 64).toLowerCase();
-      if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
-        return c.json(
-          { error: `Payload for ${ticker} is HTML instead of CSV`, code: 'INVALID_CSV_HTML' },
-          422,
-        );
-      }
-    }
-
-    const result = await runDailyUniverseSync({
-      env: c.env ?? {},
-      triggerSource: 'manual_api',
-      stages: ['etf_holdings'],
-      syntheticHoldingsCsvByEtf: parsed.data.holdingsCsvByEtf,
-      enableLiveEtfCsvFetch: false,
-      updateExistingOnly: parsed.data.updateExistingOnly,
-    });
-    await invalidateHttpCaches(l1HttpCache, c.env?.VALUE_PRISM_KV);
-
-    return c.json(result);
   });
 }

@@ -36,7 +36,6 @@ export function createApp() {
   });
 
   // Multi-tier cache for public read endpoints (see middleware/cache.ts).
-  // Single L1 instance shared with the sync/job route modules for invalidation.
   const l1HttpCache = new InMemoryCacheStore();
   app.use('/api/*', createHttpCacheMiddleware(l1HttpCache));
 
@@ -74,19 +73,18 @@ export function createApp() {
   registerScreenerRoutes(app);
   registerWireRoutes(app);
   registerAccountRoutes(app);
-  registerSyncRoutes(app, l1HttpCache);
+  registerSyncRoutes(app);
 
   return app;
 }
 
 const app = createApp();
 
-// NOTE: no `scheduled` (cron) handler is exported. wrangler.jsonc declares no
-// cron triggers — the daily pipeline runs from GitHub Actions
-// (sync-daily.yml / sync-ishares-csv.yml POST the /api/jobs/* endpoints),
-// which avoids Worker free-tier subrequest/CPU limits. A dead scheduled()
-// here previously invited configuring a Worker cron later and double-running
-// metered provider syncs (Twelve Data credits, Gemini RPD, Marketaux budget).
+// NOTE: no `scheduled` (cron) handler is exported and there are no
+// POST /api/jobs/* trigger endpoints. The daily pipeline runs in GitHub
+// Actions (scripts/run-sync-direct.ts via sync-daily.yml / sync-ishares-csv.yml)
+// and writes D1/KV directly from the runner, which avoids Worker free-tier
+// subrequest/CPU limits and keeps provider secrets off this Worker entirely.
 export default {
   fetch: app.fetch,
 };

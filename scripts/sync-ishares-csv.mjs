@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 /**
- * Daily iShares public holdings CSV fetcher for GitHub Actions -> Cloudflare Worker D1 ingestion.
+ * Daily iShares public holdings CSV fetcher for GitHub Actions.
  *
  * Uses standard Playwright Chromium (no stealth/WAF/CAPTCHA bypasses).
  * If a target page presents an Access Denied / bot challenge / HTML gate, it logs a clear warning
- * and skips that ETF cleanly so the Worker falls back to SEC EDGAR Form N-PORT + existing D1 holdings.
+ * and skips that ETF cleanly so the batch falls back to SEC EDGAR Form N-PORT + existing D1 holdings.
+ *
+ * Collected CSVs are written to HOLDINGS_CSV_DIR; the workflow then runs
+ * scripts/run-sync-direct.ts --holdings-dir, which ingests them into D1
+ * directly from the runner (no Worker HTTP endpoint involved).
  */
 import fs from 'node:fs/promises';
 import { chromium } from '@playwright/test';
@@ -117,9 +121,8 @@ async function fetchSingleEtfCsv(browser, target) {
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run') || process.env.DRY_RUN === 'true';
-  const updateExistingOnly = process.env.UPDATE_EXISTING_ONLY !== 'false';
-  const workerUrl = (process.env.VALUE_PRISM_WORKER_URL || '').trim().replace(/\/+$/, '');
-  const syncToken = (process.env.SYNC_ADMIN_TOKEN || '').trim();
+  // UPDATE_EXISTING_ONLY is consumed by the run-sync-direct.ts ingest step.
+  const holdingsDir = (process.env.HOLDINGS_CSV_DIR || '').trim();
 
   const browser = await chromium.launch({ headless: true });
   const holdingsCsvByEtf = {};
@@ -139,35 +142,25 @@ async function main() {
   console.log(`[ishares] Collected ${collectedTickers.length}/${TARGETS.length} CSVs: ${collectedTickers.join(', ') || 'none'}`);
 
   if (collectedTickers.length === 0) {
-    console.log('[ishares] No CSVs collected (WAF/HTML gate or unavailable); Worker retains SEC N-PORT + existing D1 holdings.');
+    console.log('[ishares] No CSVs collected (WAF/HTML gate or unavailable); batch retains SEC N-PORT + existing D1 holdings.');
     return;
   }
 
-  if (dryRun || !workerUrl) {
-    console.log('[ishares] Dry-run or VALUE_PRISM_WORKER_URL not configured; skipping POST /api/jobs/ingest-holdings.');
+  if (dryRun) {
+    console.log('[ishares] Dry-run: CSVs validated but not handed to the direct D1 ingest step.');
     return;
   }
 
-  const headers = { 'Content-Type': 'application/json' };
-  if (syncToken) {
-    headers['x-sync-token'] = syncToken;
+  if (!holdingsDir) {
+    console.log('[ishares] HOLDINGS_CSV_DIR not configured; skipping direct D1 ingest handoff.');
+    return;
   }
 
-  // Bound the POST so a hung Worker connection fails the job fast instead of
-  // burning the whole Actions timeout (the holdings pipeline itself is <60s).
-  const res = await fetch(`${workerUrl}/api/jobs/ingest-holdings`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ holdingsCsvByEtf, updateExistingOnly }),
-    signal: AbortSignal.timeout(180_000),
-  });
-
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`Worker ingest-holdings failed (HTTP ${res.status}): ${text.slice(0, 300)}`);
+  await fs.mkdir(holdingsDir, { recursive: true });
+  for (const ticker of collectedTickers) {
+    await fs.writeFile(`${holdingsDir}/${ticker}.csv`, holdingsCsvByEtf[ticker], 'utf8');
   }
-
-  console.log(`[ishares] Worker ingest-holdings succeeded: ${text.slice(0, 400)}`);
+  console.log(`[ishares] Wrote ${collectedTickers.join(', ')} to ${holdingsDir} for scripts/run-sync-direct.ts.`);
 }
 
 main().catch((err) => {

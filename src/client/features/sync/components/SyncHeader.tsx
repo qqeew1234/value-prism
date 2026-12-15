@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { useI18n } from '@/client/lib/i18n';
 import type { SyncHealthReport } from '@/shared/types';
@@ -50,13 +49,6 @@ export function SyncHeader({ data, refreshing, nowTick, onRefresh }: SyncHeaderP
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>{refreshing ? t('sync.refreshing') : t('sync.refresh')}</span>
           </button>
-          <Link
-            to="/wire"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border cursor-pointer"
-            style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-default)', color: 'var(--ink-primary)' }}
-          >
-            {t('sync.manualSync')}
-          </Link>
         </div>
       </div>
 
@@ -73,11 +65,8 @@ export function SyncHeader({ data, refreshing, nowTick, onRefresh }: SyncHeaderP
         <span className="font-mono-num">
           {t('sync.cron')}: {data.cronSchedule}
         </span>
-        <span
-          className="font-semibold"
-          style={{ color: data.tokenProtected ? 'var(--positive-ink)' : 'var(--warning-ink)' }}
-        >
-          {data.tokenProtected ? t('sync.tokenProtected') : t('sync.tokenOpen')}
+        <span className="font-semibold" style={{ color: 'var(--positive-ink)' }}>
+          {t('sync.executor')}
         </span>
         <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
           D1: {data.storage.database} · KV: {data.storage.cache} · env: {data.environment}

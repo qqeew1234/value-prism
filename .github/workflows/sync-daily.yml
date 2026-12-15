@@ -2,7 +2,9 @@ name: Daily Universe Sync (Stage-by-Stage)
 
 on:
   schedule:
-    # Mon-Fri 06:00 UTC (replaces Cloudflare Worker Cron to avoid free-tier subrequest/CPU limits)
+    # Mon-Fri 06:00 UTC. Runs the pipeline on the Actions runner and writes
+    # Cloudflare D1/KV directly (scripts/run-sync-direct.ts) — no Worker HTTP
+    # endpoint, no SYNC_ADMIN_TOKEN, no provider secrets stored on the Worker.
     - cron: '0 6 * * 1-5'
   workflow_dispatch:
     inputs:
@@ -24,26 +26,39 @@ permissions:
 
 jobs:
   sync:
-    name: Sequential Stage Sync → Worker /api/jobs/sync
+    name: Sequential Stage Sync → Cloudflare D1/KV (direct)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Run stage-by-stage sync against Cloudflare Worker
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run stage-by-stage sync directly against Cloudflare storage
         env:
-          VALUE_PRISM_WORKER_URL: ${{ secrets.VALUE_PRISM_WORKER_URL }}
-          SYNC_ADMIN_TOKEN: ${{ secrets.SYNC_ADMIN_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          MARKETAUX_API_KEY: ${{ secrets.MARKETAUX_API_KEY }}
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          SEC_EDGAR_USER_AGENT: ${{ secrets.SEC_EDGAR_USER_AGENT }}
+          OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY }}
           STAGES_INPUT: ${{ inputs.stages || 'fx_ecb,etf_holdings,quotes,filings,news_gemini,value_trap_refresh,daily_briefing' }}
           MAX_QUOTE_CREDITS: ${{ inputs.max_quote_credits || '7' }}
         shell: bash
         run: |
           set -u
-          WORKER_URL="${VALUE_PRISM_WORKER_URL%/}"
-          if [ -z "$WORKER_URL" ]; then
-            echo "::error::VALUE_PRISM_WORKER_URL secret is not configured."
-            exit 1
-          fi
-          if [ -z "$SYNC_ADMIN_TOKEN" ]; then
-            echo "::error::SYNC_ADMIN_TOKEN secret is not configured."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets are required."
             exit 1
           fi
 
@@ -55,21 +70,12 @@ jobs:
             [ -z "$stage" ] && continue
 
             echo "=== Running stage: $stage ==="
-            payload="{\"stages\":[\"$stage\"],\"maxQuoteCredits\":${MAX_QUOTE_CREDITS},\"maxReportsRefresh\":3,\"updateExistingOnly\":true}"
-
-            http_code=$(curl -sS -o /tmp/sync_resp.json -w "%{http_code}" \
-              -X POST "${WORKER_URL}/api/jobs/sync" \
-              -H "Content-Type: application/json" \
-              -H "x-sync-token: ${SYNC_ADMIN_TOKEN}" \
-              --max-time 900 \
-              -d "$payload")
-
-            echo "HTTP $http_code"
-            cat /tmp/sync_resp.json
-            echo ""
-
-            if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-              echo "::warning::Stage $stage failed with HTTP $http_code"
+            if ! npx tsx scripts/run-sync-direct.ts \
+              --stages "$stage" \
+              --max-quote-credits "${MAX_QUOTE_CREDITS}" \
+              --max-reports-refresh 3 \
+              --update-existing-only true; then
+              echo "::warning::Stage $stage failed"
               FAILED=1
             fi
           done

@@ -31,7 +31,8 @@ export interface SyncHealthConfig {
   hasEdinet: boolean;
   hasMarketaux: boolean;
   hasOpenFigi: boolean;
-  hasLiveEtfCsv: boolean;
+  /** True once a GitHub Actions holdings-ingest run has been recorded. */
+  hasHoldingsIngest: boolean;
   marketDataQuota: SyncHealthReport['marketDataQuota'];
 }
 
@@ -150,7 +151,7 @@ function buildGeminiSource(
     detail = 'GEMINI_ENABLED is not "true"; Gemini outbound calls are disabled by the operator kill-switch.';
   } else if (config.geminiMode === 'deterministic-fallback') {
     status = 'fallback';
-    detail = 'Gemini enabled but no API key configured; deterministic fallback reports/briefings are served.';
+    detail = 'AI stages ran without a live Gemini key (GitHub Actions secret); deterministic fallback reports/briefings are served.';
   } else if (!latestAttempt) {
     status = 'unknown';
     detail = 'Live Gemini configured, but no AI stage has been recorded in a sync run yet.';
@@ -190,7 +191,6 @@ export function buildSyncHealthReport(input: {
   evidence: SyncStoreEvidence;
   config: SyncHealthConfig;
   cronSchedule: string;
-  tokenProtected: boolean;
   environment: string;
 }): SyncHealthReport {
   const { config, evidence } = input;
@@ -208,7 +208,7 @@ export function buildSyncHealthReport(input: {
         stage: 'quotes',
         configured: config.marketDataProvider !== 'deterministic-mock',
         notConfiguredDetail:
-          'No market-data API key configured (TWELVE_DATA_API_KEY / EODHD_API_KEY); deterministic mock quotes are served.',
+          'No live market-data run recorded yet (GitHub Actions quotes stage); deterministic mock quotes are served.',
         staleAfterHours: 96,
         evidenceAt: evidence.latestEtfSyncedAt,
         evidenceCount: evidence.counts.securities,
@@ -239,9 +239,9 @@ export function buildSyncHealthReport(input: {
         group: 'Universe',
         provider: config.etfHoldingsProvider,
         stage: 'etf_holdings',
-        configured: config.hasSecEdgar || config.hasLiveEtfCsv,
+        configured: config.hasSecEdgar || config.hasHoldingsIngest,
         notConfiguredDetail:
-          'Neither SEC N-PORT (SEC_EDGAR_USER_AGENT) nor live ETF CSV fetching (ENABLE_LIVE_ETF_CSV) is enabled; the verified FTS5 universe is retained.',
+          'No holdings-ingest run recorded yet (GitHub Actions SEC N-PORT / iShares CSV); the verified FTS5 universe is retained.',
         staleAfterHours: 168,
         evidenceAt: evidence.latestHoldingAsOf,
         evidenceCount: evidence.counts.holdings,
@@ -269,7 +269,7 @@ export function buildSyncHealthReport(input: {
       staleAfterMs: null,
       detail: config.hasOpenFigi
         ? 'On-demand ISIN→FIGI resolution only; there is no scheduled sync for this source.'
-        : 'OPENFIGI_API_KEY not configured; synthetic FIGIs are assigned to newly ingested holdings.',
+        : 'OpenFIGI resolution runs in the GitHub Actions batch only (no Worker key); synthetic FIGIs cover the gaps.',
     },
     buildStageSource(
       {
@@ -279,7 +279,7 @@ export function buildSyncHealthReport(input: {
         provider: config.secEdgarProvider,
         stage: 'filings',
         configured: config.hasSecEdgar,
-        notConfiguredDetail: 'SEC_EDGAR_USER_AGENT (with contact email) not configured; seeded filings are retained.',
+        notConfiguredDetail: 'No SEC EDGAR filings recorded from a GitHub Actions batch run yet; seeded filings are retained.',
         staleAfterHours: 168,
         evidenceAt: evidence.latestFilingAtByRegime['SEC_EDGAR'] ?? null,
         evidenceCount: evidence.filingCountByRegime['SEC_EDGAR'] ?? 0,
@@ -296,7 +296,7 @@ export function buildSyncHealthReport(input: {
         provider: config.japanEdinetProvider,
         stage: 'filings',
         configured: config.hasEdinet,
-        notConfiguredDetail: 'EDINET_API_KEY not configured; seeded filings are retained.',
+        notConfiguredDetail: 'No EDINET filings recorded from a GitHub Actions batch run yet; seeded filings are retained.',
         staleAfterHours: 168,
         evidenceAt: evidence.latestFilingAtByRegime['JP_EDINET'] ?? null,
         evidenceCount: evidence.filingCountByRegime['JP_EDINET'] ?? 0,
@@ -313,7 +313,7 @@ export function buildSyncHealthReport(input: {
         provider: config.newsProvider,
         stage: 'news_gemini',
         configured: config.hasMarketaux,
-        notConfiguredDetail: 'MARKETAUX_API_KEY not configured; seeded news clusters are retained.',
+        notConfiguredDetail: 'No successful Marketaux news run recorded yet (GitHub Actions); seeded news clusters are retained.',
         staleAfterHours: 96,
         evidenceAt: evidence.latestNewsAt,
         evidenceCount: evidence.counts.newsClusters,
@@ -438,7 +438,6 @@ export function buildSyncHealthReport(input: {
     checkedAt: input.now.toISOString(),
     overallStatus,
     cronSchedule: input.cronSchedule,
-    tokenProtected: input.tokenProtected,
     environment: input.environment,
     storage: {
       database: config.hasDb ? 'cloudflare-d1' : 'in-memory-seed',

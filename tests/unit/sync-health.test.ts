@@ -49,7 +49,7 @@ function config(overrides: Partial<SyncHealthConfig> = {}): SyncHealthConfig {
     hasEdinet: true,
     hasMarketaux: true,
     hasOpenFigi: true,
-    hasLiveEtfCsv: false,
+    hasHoldingsIngest: false,
     marketDataQuota: { dailyUsed: 10, dailyCap: 700, minuteUsed: 1, minuteCap: 7, restrictedExchanges: [] },
     ...overrides,
   };
@@ -97,7 +97,6 @@ function build(overrides: {
     recentRuns: overrides.runs ?? [],
     evidence: overrides.evidence ?? evidence(),
     cronSchedule: '0 6 * * 1-5',
-    tokenProtected: true,
     environment: 'production',
     config: overrides.config ?? config(),
   });
@@ -180,7 +179,7 @@ describe('buildSyncHealthReport', () => {
   });
 
   it('escalates to outage only when multiple sources are in error (stage-by-stage runs)', () => {
-    // GitHub Actions sync-daily.yml runs one stage per /api/jobs/sync call, so a single
+    // GitHub Actions sync-daily.yml runs one stage per direct-invocation, so a single
     // failed stage yields a single-stage 'failed' run — that alone must degrade, not outage.
     const single = build({
       runs: [run('2026-12-10T06:00:00.000Z', [stageResult('fx_ecb', 'error', 0)], 'failed')],

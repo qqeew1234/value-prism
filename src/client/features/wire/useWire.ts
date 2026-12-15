@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchJson } from '@/client/lib/api';
-import { invalidateApiCache, peekCachedJson } from '@/client/lib/apiCache';
+import { peekCachedJson } from '@/client/lib/apiCache';
 import type { FilingRegime } from '@/shared/types';
 import type { SyncStatusResponse, WireResponse } from './wire.types';
 
 /**
  * Wire feature state, preserved verbatim from the original page: cached initial
- * paint, request-id race guard, 300ms debounce, sync-status load, and the
- * manual-sync handler (button visibility gating lives in the header section).
+ * paint, request-id race guard, 300ms debounce, and read-only sync-status load
+ * (batches run in GitHub Actions; there is no browser sync trigger).
  */
 export function useWire() {
   const [data, setData] = useState<WireResponse>(
     () => peekCachedJson<WireResponse>('/api/wire?') ?? { news: [], filings: [] },
   );
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [regime, setRegime] = useState<'' | FilingRegime>('');
   const [catalystType, setCatalystType] = useState('');
   const [q, setQ] = useState('');
@@ -68,30 +67,9 @@ export function useWire() {
     loadSyncStatus();
   }, [loadSyncStatus]);
 
-  const handleManualSync = async () => {
-    if (syncing) return;
-    setSyncing(true);
-    setSyncMessage(null);
-    try {
-      await fetchJson('/api/jobs/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ maxReportsRefresh: 3, updateExistingOnly: true }),
-      });
-      invalidateApiCache();
-      loadSyncStatus();
-      loadWire();
-    } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : 'Batch sync failed.');
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   return {
     data,
     syncStatus,
-    syncing,
     regime,
     setRegime,
     catalystType,
@@ -102,6 +80,5 @@ export function useWire() {
     wireError,
     syncMessage,
     loadWire,
-    handleManualSync,
   };
 }

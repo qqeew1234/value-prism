@@ -269,7 +269,7 @@ export interface SyncStageResult {
 
 export interface SyncRunRecord {
   id: string;
-  triggerSource: 'cron' | 'manual_api';
+  triggerSource: 'cron' | 'manual_api' | 'github_actions';
   status: 'completed' | 'partial' | 'failed';
   startedAt: string;
   completedAt: string;
@@ -357,7 +357,6 @@ export interface SyncHealthReport {
   checkedAt: string;
   overallStatus: SyncOverallStatus;
   cronSchedule: string;
-  tokenProtected: boolean;
   environment: string;
   storage: { database: string; cache: string };
   summary: SyncHealthSummary;

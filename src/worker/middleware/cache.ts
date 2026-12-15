@@ -8,9 +8,10 @@ export const PUBLIC_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=
 export const HTTP_CACHE_KEY_PREFIX = 'http-cache:';
 
 /**
- * Purges both HTTP-cache tiers after a mutation (sync run, holdings ingest).
- * Clearing only the isolate-local L1 left KV-tier (`http-cache:*`) responses serving stale data
- * for up to their 300s TTL; unrelated KV keys (quotas, sync records) are preserved.
+ * Purges both HTTP-cache tiers after a batch mutation. Batches now run in
+ * GitHub Actions (scripts/run-sync-direct.ts calls this against KV directly);
+ * clearing only the isolate-local L1 left KV-tier (`http-cache:*`) responses
+ * serving stale data for up to their 300s TTL; unrelated KV keys are preserved.
  */
 export async function invalidateHttpCaches(
   l1HttpCache: InMemoryCacheStore,

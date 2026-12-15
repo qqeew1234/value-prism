@@ -67,7 +67,7 @@ export interface SyncPipelineEnv {
 
 export interface SyncPipelineOptions {
   env: SyncPipelineEnv;
-  triggerSource: 'cron' | 'manual_api';
+  triggerSource: 'cron' | 'manual_api' | 'github_actions';
   stages?: SyncStage[];
   maxReportsRefresh?: number;
   maxQuoteCredits?: number;
@@ -99,7 +99,9 @@ function mapEdinetDocCodeToCatalyst(docCode: string): RegulatoryFiling['catalyst
 
 /**
  * End-to-end 6-stage fault-isolated batch sync orchestrator for Value Prism.
- * Runs cleanly under Cloudflare Workers scheduled() Cron and POST /api/jobs/sync.
+ * Executed by the GitHub Actions direct runner (scripts/run-sync-direct.ts),
+ * which injects GitHub-Secret provider keys plus REST-backed D1/KV adapters
+ * (scripts/cf-rest.ts) — the Worker HTTP surface no longer triggers batches.
  */
 export async function runDailyUniverseSync(options: SyncPipelineOptions): Promise<SyncRunRecord> {
   const startedAt = new Date().toISOString();

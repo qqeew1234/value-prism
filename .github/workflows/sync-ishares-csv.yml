@@ -2,7 +2,9 @@ name: Sync iShares Holdings CSV
 
 on:
   schedule:
-    # Daily Mon-Fri at 06:30 UTC (after Cloudflare Worker 06:00 UTC SEC N-PORT & FX sync)
+    # Daily Mon-Fri at 06:30 UTC (after the 06:00 UTC daily sync). CSVs are
+    # fetched on the runner and ingested into D1 directly
+    # (scripts/run-sync-direct.ts) — no Worker HTTP endpoint involved.
     - cron: '30 6 * * 1-5'
   workflow_dispatch:
     inputs:
@@ -11,7 +13,7 @@ on:
         type: boolean
         default: true
       dry_run:
-        description: 'Download and validate CSVs without posting to Worker'
+        description: 'Download and validate CSVs without writing to D1'
         type: boolean
         default: false
 
@@ -24,7 +26,7 @@ permissions:
 
 jobs:
   sync-csv:
-    name: Fetch iShares CSV (Playwright) → Worker Ingest
+    name: Fetch iShares CSV (Playwright) → D1 (direct)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,10 +45,28 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Fetch iShares CSVs & push to Worker /api/jobs/ingest-holdings
+      - name: Fetch iShares CSVs to the runner-local handoff directory
         env:
-          VALUE_PRISM_WORKER_URL: ${{ secrets.VALUE_PRISM_WORKER_URL }}
-          SYNC_ADMIN_TOKEN: ${{ secrets.SYNC_ADMIN_TOKEN }}
+          HOLDINGS_CSV_DIR: ${{ runner.temp }}/ishares-csv
           UPDATE_EXISTING_ONLY: ${{ (github.event_name != 'workflow_dispatch' || inputs.update_existing_only != false) && 'true' || 'false' }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
         run: node scripts/sync-ishares-csv.mjs
+
+      - name: Ingest holdings into Cloudflare D1 (direct)
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENFIGI_API_KEY: ${{ secrets.OPENFIGI_API_KEY }}
+          HOLDINGS_CSV_DIR: ${{ runner.temp }}/ishares-csv
+          UPDATE_EXISTING_ONLY: ${{ (github.event_name != 'workflow_dispatch' || inputs.update_existing_only != false) && 'true' || 'false' }}
+        shell: bash
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets are required."
+            exit 1
+          fi
+          npx tsx scripts/run-sync-direct.ts \
+            --stages etf_holdings \
+            --holdings-dir "${HOLDINGS_CSV_DIR}" \
+            --update-existing-only "${UPDATE_EXISTING_ONLY}"
