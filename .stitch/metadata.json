@@ -1,7 +1,7 @@
 {
   "projectId": "7216192704299864876",
   "title": "Value Prism",
-  "Last Sync Time": "2026-12-15T01:49:45Z",
+  "Last Sync Time": "2026-12-15T01:59:58Z",
   "projectUrl": "https://stitch.withgoogle.com/projects/7216192704299864876",
   "projectType": "PROJECT_DESIGN",
   "source": {
@@ -89,6 +89,7 @@
     "2026-12-15 (sync 2026-12-14T17:22:52Z): removed the visible 'Global Value Pulse' h1 next to the Pulse header lockup (per user correction); the title remains only as an sr-only h1 for semantics/SEO. Top menu's Pulse item and all other routes unchanged.",
     "2026-12-15 (sync 2026-12-14T17:30:48Z): the Pulse top bar is now the single global navigation bar pinned sticky on every route (lockup + utilities row over the 44px menu row, blue-soft active everywhere). Per-route headers (wordmark/lockup/compact variants, route pills, Language-icon utilities) replaced by the global header; their anchor-ETF ribbons remain as strips directly below it (standalone on screener/compare/stocks/etfs, inline on etf-detail, xl-only on wire, xs on sync). Route palettes and page content unchanged.",
     "2026-12-15 (sync 2026-12-14T17:42:58Z): killed per-navigation layout shift — scrollbar-gutter: stable on <html> (no horizontal jump when pages gain/lose a scrollbar), uniform top-menu font weight (active state no longer widens its pill and pushes neighbours), and scroll-to-top on route change.",
+    "2026-12-15 (sync 2026-12-15T01:59:58Z): diagnosed stale Catalyst Wire (production clusters stuck at the 2026-12-05 seed; filings/FX/briefing fresh). Marketaux adapter always returned 0 articles and masked upstream failures as success: added filter_entities=true, a one-shot unfiltered fallback request when symbol chunks return nothing (pipeline entity-matches to the universe), and loud failures — persistent 429 or exhausted daily budget now throw so the sync stage reports error instead of a false 'no news' ok. Needs deploy + next/manual news_gemini sync to take effect."
     "2026-12-15 (sync 2026-12-15T01:49:45Z): full QA sweep of the global-header shell (8 routes × 1440/1280/1024/768/390/320px, sticky/lockup/console checks). Only failures were 320px horizontal overflows in the Pulse FX strip title row and the stock header title row (nowrap rows exceeding the card width); both now wrap. All viewports clean afterwards, dark-mode global header verified readable."
   ]
 }

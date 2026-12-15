@@ -90,7 +90,12 @@ function sanitizeItem(item: MarketauxRawItem): MarketauxSanitizedItem {
  * `options.maxRequests` in a single run. Symbols are covered in chunks via a
  * KV rotation cursor so repeated runs sweep the whole universe instead of
  * always asking for the same first symbols. A 429 stops further requests and
- * returns whatever was already collected.
+ * returns whatever was already collected; if nothing was collected, a
+ * persistent 429 or an exhausted daily budget throws instead, so the sync
+ * stage surfaces the real failure rather than a false "no news" success.
+ * When every symbol chunk comes back empty, one unfiltered fallback request
+ * (latest before `published_after`) still runs within the daily cap — the
+ * pipeline's entity matching then keeps only universe symbols.
  */
 export async function fetchMarketauxNews(
   apiKey: string,
@@ -132,13 +137,14 @@ export async function fetchMarketauxNews(
   let requestsThisRun = 0;
   let coveredChunks = 0;
   let stopped = false;
+  let stopReason: string | null = null;
 
   for (const [chunkIndex, chunk] of chunks.entries()) {
     if (stopped || requestsThisRun >= maxRequests) break;
     if (chunkIndex > 0) await sleep(MARKETAUX_INTER_REQUEST_DELAY_MS);
 
     const url =
-      `https://api.marketaux.com/v1/news/all?must_have_entities=true` +
+      `https://api.marketaux.com/v1/news/all?must_have_entities=true&filter_entities=true` +
       `&symbols=${encodeURIComponent(chunk.join(','))}` +
       `&limit=${MARKETAUX_ARTICLES_PER_REQUEST}&page=1` +
       `&published_after=${encodeURIComponent(publishedAfterParam)}` +
@@ -154,6 +160,7 @@ export async function fetchMarketauxNews(
         const usedToday = await readMarketauxDailyUsage(cache);
         if (usedToday >= MARKETAUX_DAILY_REQUEST_CAP) {
           stopped = true;
+          stopReason = 'daily request budget exhausted (25/day)';
           break;
         }
         try {
@@ -173,6 +180,7 @@ export async function fetchMarketauxNews(
         }
         // Persistent rate limit: keep what we have, stop asking this run.
         stopped = true;
+        stopReason = 'rate limited (HTTP 429)';
         break;
       }
       if (!res.ok) {
@@ -199,6 +207,53 @@ export async function fetchMarketauxNews(
     } catch {
       // Rotation is best-effort; a stale cursor only reshuffles coverage order.
     }
+  }
+
+  // Fallback: symbol-filtered chunks returned nothing (e.g. the upstream
+  // entity filter matching no universe symbols this window). One unfiltered
+  // latest-news request still runs within the daily cap; the pipeline keeps
+  // only articles whose entities match the universe.
+  if (collected.size === 0 && !stopReason) {
+    if (requestsThisRun > 0) await sleep(MARKETAUX_INTER_REQUEST_DELAY_MS);
+    let canFallback = true;
+    if (cache) {
+      const usedToday = await readMarketauxDailyUsage(cache);
+      if (usedToday >= MARKETAUX_DAILY_REQUEST_CAP) {
+        canFallback = false;
+        stopReason = 'daily request budget exhausted (25/day)';
+      } else {
+        try {
+          await cache.increment(marketauxDailyCounterKey(), DAILY_COUNTER_TTL_SECONDS);
+        } catch {
+          // Counter is best-effort under KV failures.
+        }
+      }
+    }
+    if (canFallback) {
+      requestsThisRun += 1;
+      const fallbackUrl =
+        `https://api.marketaux.com/v1/news/all?must_have_entities=true` +
+        `&limit=${MARKETAUX_ARTICLES_PER_REQUEST}&page=1` +
+        `&published_after=${encodeURIComponent(publishedAfterParam)}` +
+        `&api_token=${encodeURIComponent(apiKey)}`;
+      const res = await fetchImpl(fallbackUrl);
+      if (res.status === 429) {
+        stopReason = 'rate limited (HTTP 429)';
+      } else if (!res.ok) {
+        throw new Error(`Marketaux API failed with HTTP ${res.status}`);
+      } else {
+        const payload = (await res.json()) as { data?: MarketauxRawItem[] };
+        for (const item of payload.data ?? []) {
+          if (!item?.uuid || collected.has(item.uuid)) continue;
+          collected.set(item.uuid, sanitizeItem(item));
+        }
+      }
+    }
+  }
+
+  // Surface persistent upstream failures instead of masquerading as "no news".
+  if (collected.size === 0 && stopReason) {
+    throw new Error(`Marketaux ${stopReason}`);
   }
 
   return [...collected.values()];

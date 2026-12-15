@@ -319,6 +319,55 @@ describe('Universe, Market Data, FX, News & Official Filings Adapters', () => {
     expect(items[0].externalId).toBe('u-retry');
   });
 
+  it('fails loudly on a persistent Marketaux 429 instead of reporting no news', async () => {
+    const fetchMock = vi.fn(async () => new Response('rate limited', { status: 429 }));
+    await expect(
+      fetchMarketauxNews('test-key', ['SHEL'], fetchMock as unknown as typeof fetch, {
+        sleep: recordingSleeper([]),
+      }),
+    ).rejects.toThrow(/429/);
+    // One attempt + one retry, then the run stops.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to one unfiltered request when symbol chunks return nothing', async () => {
+    const seenUrls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      seenUrls.push(String(url));
+      const params = new URL(String(url)).searchParams;
+      const isFallback = params.get('symbols') === null;
+      return new Response(
+        JSON.stringify({
+          data: isFallback
+            ? [
+                {
+                  uuid: 'u-fallback',
+                  title: 'Shell buyback',
+                  snippet: 'snippet',
+                  url: 'https://example.com/n',
+                  source: 'example.com',
+                  language: 'en',
+                  published_at: '2026-12-05T00:00:00Z',
+                  entities: [{ symbol: 'SHEL' }],
+                },
+              ]
+            : [],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const items = await fetchMarketauxNews('test-key', ['SHEL', 'MU'], fetchMock as unknown as typeof fetch, {
+      sleep: recordingSleeper([]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].externalId).toBe('u-fallback');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Symbol requests filter entities upstream; the fallback request does not.
+    expect(new URL(seenUrls[0]).searchParams.get('filter_entities')).toBe('true');
+    expect(new URL(seenUrls[1]).searchParams.get('symbols')).toBeNull();
+  });
+
   it('registers all 7 anchor ETF sources, parses TwelveData /time_series bars, and fetches SEC filings', async () => {
     expect(Object.keys(ANCHOR_ETF_CSV_SOURCES)).toHaveLength(7);
 
