@@ -13,6 +13,18 @@ export interface MaterialityGateResult {
 
 const HIGH_SIGNAL_KEYWORDS = /(buyback|repurchase|dividend|form 4|insider|5%|activist|spin-?off|carve-?out|acquisition|merger|guidance|restructuring|edinet|자기주식|대량보유)/i;
 
+function keywordGateResult(headlineAndSnippet: string): MaterialityGateResult {
+  const matched = HIGH_SIGNAL_KEYWORDS.test(headlineAndSnippet);
+  return {
+    modelId: 'gemini-decision-1',
+    isFundamentalCatalyst: matched,
+    probability: matched ? 0.91 : 0.18,
+    confidence: 0.94,
+    priority: matched ? 'high' : 'noise_price_chatter',
+    outputTokensUsed: 0,
+  };
+}
+
 /**
  * Tier 0: Calibrated zero-output-token materiality gate using gemini-decision-1 (v1beta Decisions API).
  * Filters out pure intraday price-chatter noise before invoking generative models.
@@ -56,8 +68,14 @@ export async function evaluateNewsMateriality(
 
       const noulAnswer = result.answers?.is_fundamental_catalyst;
       const choiceAnswer = result.answers?.catalyst_priority;
-      const prob = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.noul ?? 0.5) : 0.5;
-      const conf = noulAnswer && noulAnswer.type === 'noul' ? (noulAnswer.confidence ?? 0.8) : 0.8;
+      // Defensive: if the live answer does not carry a numeric noul score
+      // (shape drift / missing answer), fall back to the keyword gate instead
+      // of defaulting every article to a rejecting 0.5.
+      if (!noulAnswer || noulAnswer.type !== 'noul' || typeof noulAnswer.noul !== 'number') {
+        return keywordGateResult(headlineAndSnippet);
+      }
+      const prob = noulAnswer.noul;
+      const conf = noulAnswer.confidence ?? 0.8;
       const priority =
         choiceAnswer && choiceAnswer.type === 'choice' && choiceAnswer.choice
           ? (choiceAnswer.choice as MaterialityGateResult['priority'])
@@ -81,13 +99,5 @@ export async function evaluateNewsMateriality(
   }
 
   // Deterministic local fallback (also used when GEMINI_API_KEY is unset)
-  const matched = HIGH_SIGNAL_KEYWORDS.test(headlineAndSnippet);
-  return {
-    modelId: 'gemini-decision-1',
-    isFundamentalCatalyst: matched,
-    probability: matched ? 0.91 : 0.18,
-    confidence: 0.94,
-    priority: matched ? 'high' : 'noise_price_chatter',
-    outputTokensUsed: 0,
-  };
+  return keywordGateResult(headlineAndSnippet);
 }
