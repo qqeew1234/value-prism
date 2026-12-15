@@ -15,7 +15,7 @@ export function FxStrip({ fx }: FxStripProps) {
       className="lg:col-span-6 rounded-xl border px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: 'var(--ink-secondary)' }}>
+      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
         <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-blue)' }} aria-hidden="true" />
         <span>{t('pulse.fxStrip')}</span>
         <span className="font-mono-num tabular-nums font-normal text-[11px]" style={{ color: 'var(--ink-muted)' }}>

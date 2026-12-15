@@ -51,8 +51,8 @@ export function StockHeader({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold" style={{ color: 'var(--ink-primary)' }}>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold min-w-0" style={{ color: 'var(--ink-primary)' }}>
               {security.name}
             </h1>
             <button
