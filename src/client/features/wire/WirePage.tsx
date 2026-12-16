@@ -64,8 +64,8 @@ export function WirePage() {
         className={`grid grid-cols-1 lg:grid-cols-12 gap-6 transition-opacity ${wireLoading ? 'opacity-60' : ''}`}
         aria-busy={wireLoading}
       >
-        <WireNewsList data={data} />
-        <WireFilingsList data={data} />
+        <WireNewsList data={data} loading={wireLoading} />
+        <WireFilingsList data={data} loading={wireLoading} />
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { useTheme } from '@/client/lib/theme';
+import { useI18n } from '@/client/lib/i18n';
 import { formatPct } from '@/shared/currency';
 import type { CompareSecurityItem } from '@/shared/types';
 
@@ -27,6 +28,7 @@ const RANGES: Array<'1M' | '3M' | '6M' | '1Y'> = ['1M', '3M', '6M', '1Y'];
 export function CompareReturnChart({ items, range, onRangeChange, title }: CompareReturnChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
+  const { locale } = useI18n();
   const [hoverValues, setHoverValues] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -34,9 +36,13 @@ export function CompareReturnChart({ items, range, onRangeChange, title }: Compa
     if (!el || items.length === 0) return;
 
     const isDark = theme === 'dark';
+    const chartLocale = locale === 'ko' ? 'ko-KR' : 'en-US';
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 340,
+      localization: {
+        locale: chartLocale,
+      },
       layout: {
         background: { type: ColorType.Solid, color: isDark ? '#111114' : '#FFFFFF' },
         textColor: isDark ? '#CBD5E1' : '#334155',
@@ -99,6 +105,13 @@ export function CompareReturnChart({ items, range, onRangeChange, title }: Compa
     });
 
     chart.timeScale().fitContent();
+    const visibleRange = chart.timeScale().getVisibleLogicalRange();
+    if (visibleRange) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: visibleRange.from - 1.5,
+        to: visibleRange.to + 2,
+      });
+    }
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -113,7 +126,7 @@ export function CompareReturnChart({ items, range, onRangeChange, title }: Compa
       ro.disconnect();
       chart.remove();
     };
-  }, [items, theme]);
+  }, [items, theme, locale]);
 
   return (
     <div

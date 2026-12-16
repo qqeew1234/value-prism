@@ -7,10 +7,16 @@ import type { WireResponse } from '../wire.types';
 
 interface WireNewsListProps {
   data: WireResponse;
+  loading?: boolean;
 }
 
-export function WireNewsList({ data }: WireNewsListProps) {
+export function WireNewsList({ data, loading = false }: WireNewsListProps) {
   const { t } = useI18n();
+  const formatCatalyst = (catalystType: string) => {
+    const key = `catalyst.${catalystType}`;
+    const label = t(key);
+    return label === key ? catalystType.replace(/_/g, ' ') : label;
+  };
 
   return (
     <section
@@ -30,7 +36,18 @@ export function WireNewsList({ data }: WireNewsListProps) {
       </div>
 
       <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-        {data.news.length === 0 && <EmptyState message={t('common.empty')} compact />}
+        {loading && data.news.length === 0 && (
+          <div className="space-y-4 animate-pulse" role="status" aria-label="Loading catalyst news">
+            {[0, 1, 2].map((idx) => (
+              <div key={idx} className="space-y-2 py-2">
+                <div className="h-4 w-36 rounded" style={{ background: 'var(--bg-surface-subtle)' }} />
+                <div className="h-5 w-4/5 rounded" style={{ background: 'var(--bg-surface-subtle)' }} />
+                <div className="h-3.5 w-full rounded" style={{ background: 'var(--bg-surface-subtle)' }} />
+              </div>
+            ))}
+          </div>
+        )}
+        {!loading && data.news.length === 0 && <EmptyState message={t('common.empty')} compact />}
         {data.news.map((c) => (
           <article key={c.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -43,7 +60,7 @@ export function WireNewsList({ data }: WireNewsListProps) {
                   {c.primaryTicker} · {c.countryCode}
                 </Link>
                 <span className="text-xs font-semibold uppercase" style={{ color: 'var(--ink-muted)' }}>
-                  {c.catalystType.replace('_', ' ')}
+                  {formatCatalyst(c.catalystType)}
                 </span>
               </div>
               <AiProvenanceBadge provenance={c.aiProvenance} />

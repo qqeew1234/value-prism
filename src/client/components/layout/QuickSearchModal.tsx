@@ -13,6 +13,7 @@ export function QuickSearchModal({ controls }: QuickSearchModalProps) {
     searchQuery,
     setSearchQuery,
     searchEtfHits,
+    searchLoading,
     searchError,
     activeSearchIdx,
     setActiveSearchIdx,
@@ -167,6 +168,14 @@ export function QuickSearchModal({ controls }: QuickSearchModalProps) {
           {searchError ? (
             <div role="alert" className="px-4 py-6 text-center text-sm" style={{ color: 'var(--negative-ink)' }}>
               {searchError}
+            </div>
+          ) : searchLoading && totalSearchItems === 0 ? (
+            <div role="status" className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
+              {t('shell.searching')}
+            </div>
+          ) : totalSearchItems === 0 && searchQuery.trim() === '' ? (
+            <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
+              {t('shell.searchPrompt')}
             </div>
           ) : totalSearchItems === 0 ? (
             <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>

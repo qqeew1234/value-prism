@@ -134,9 +134,9 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
           <div className="inline-flex rounded-lg border p-0.5 text-xs" style={{ borderColor: 'var(--border-default)', background: 'var(--bg-surface-subtle)' }}>
             {(
               [
-                ['dayChangePct', '1D %'],
-                ['fwdPe', 'Fwd P/E'],
-                ['piotroskiFScore', 'F-Score'],
+                ['dayChangePct', t('pulse.metric1d')],
+                ['fwdPe', t('pulse.metricFwdPe')],
+                ['piotroskiFScore', t('pulse.metricFScore')],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -160,11 +160,14 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
       <div className="space-y-4">
         {orderedGroups.map(([groupName, items]) => {
           const totalCap = items.reduce((acc, s) => acc + s.marketCapUsdBillions, 0);
+          const groupKey = groupBy === 'region' ? `region.${groupName}` : `sector.${groupName}`;
+          const translatedGroup = t(groupKey);
+          const displayGroupName = translatedGroup === groupKey ? groupName : translatedGroup;
           return (
             <div key={groupName}>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--ink-secondary)' }}>
-                  {groupName}
+                  {displayGroupName}
                 </span>
                 <span className="text-xs font-mono-num" style={{ color: 'var(--ink-muted)' }}>
                   {items.length} {t('pulse.stocksUnit')} · ${totalCap.toFixed(0)}B
@@ -194,6 +197,7 @@ export function ValueTreemap({ securities }: ValueTreemapProps) {
                       style={{
                         flexGrow,
                         flexBasis: `${flexBasisPx}px`,
+                        maxWidth: `${Math.round(flexBasisPx * 1.65)}px`,
                         background: colors.bg,
                         borderColor: colors.border,
                       }}

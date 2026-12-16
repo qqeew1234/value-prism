@@ -6,8 +6,43 @@ interface PipelineStatusStripProps {
   syncStatus: SyncStatusResponse;
 }
 
+function humanizeKey(raw: string): string {
+  return raw
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+const ADAPTER_VALUE_LABELS: Record<string, string> = {
+  'twelve-data': 'Twelve Data',
+  'seed-fallback': 'Seed Fallback',
+  'live-api': 'Live API',
+  'not-configured': 'Not Configured',
+  'github-actions': 'GitHub Actions',
+  'frankfurter-v2': 'Frankfurter v2',
+  'ishares-csv': 'iShares CSV',
+  'sec-edgar': 'SEC EDGAR',
+  'edinet-v2': 'EDINET v2',
+  'marketaux': 'Marketaux',
+  'gemini-cascade': 'Gemini Cascade',
+};
+
 export function PipelineStatusStrip({ syncStatus }: PipelineStatusStripProps) {
   const { t } = useI18n();
+
+  const formatAdapterKey = (k: string): string => {
+    const key = `wire.adapter.${k}`;
+    const label = t(key);
+    return label === key ? humanizeKey(k) : label;
+  };
+
+  const formatAdapterValue = (v: string): string => ADAPTER_VALUE_LABELS[v] ?? humanizeKey(v);
+
+  const formatStage = (stage: string): string => {
+    const key = `wire.stage.${stage}`;
+    const label = t(key);
+    return label === key ? humanizeKey(stage) : label;
+  };
 
   return (
     <section
@@ -41,10 +76,16 @@ export function PipelineStatusStrip({ syncStatus }: PipelineStatusStripProps) {
         {Object.entries(syncStatus.adapters).map(([k, v]) => (
           <span
             key={k}
-            className="px-2.5 py-1 rounded-md border font-mono-num"
+            className="px-2.5 py-1 rounded-md border"
             style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--ink-secondary)' }}
           >
-            {k}: <strong style={{ color: v.includes('live') || v === 'twelve-data' ? 'var(--positive)' : 'var(--ink-primary)' }}>{v}</strong>
+            {formatAdapterKey(k)}:{' '}
+            <strong
+              className="font-mono-num"
+              style={{ color: v.includes('live') || v === 'twelve-data' ? 'var(--positive)' : 'var(--ink-primary)' }}
+            >
+              {formatAdapterValue(v)}
+            </strong>
           </span>
         ))}
         {syncStatus.marketDataQuota && (
@@ -74,9 +115,10 @@ export function PipelineStatusStrip({ syncStatus }: PipelineStatusStripProps) {
               className="rounded-lg border px-2.5 py-2 text-xs"
               style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}
             >
-              <div className="flex items-center justify-between font-mono-num font-bold">
-                <span>{st.stage}</span>
+              <div className="flex items-center justify-between gap-1 font-bold">
+                <span className="truncate">{formatStage(st.stage)}</span>
                 <span
+                  className="font-mono-num uppercase text-[10px] shrink-0"
                   style={{
                     color:
                       st.status === 'ok'

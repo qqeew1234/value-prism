@@ -14,10 +14,11 @@ export function SyncSummaryCards({ data }: SyncSummaryCardsProps) {
     { label: t('sync.summaryAttention'), value: attention, color: 'var(--warning-ink)' },
     { label: t('sync.summaryError'), value: data.summary.error, color: 'var(--negative)' },
     { label: t('sync.summaryNotConfigured'), value: data.summary.notConfigured, color: 'var(--ink-muted)' },
+    { label: t('sync.summaryUnknown'), value: data.summary.unknown, color: 'var(--ink-muted)' },
   ];
 
   return (
-    <section className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+    <section className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
       {summaryCards.map((card) => (
         <div
           key={card.label}

@@ -6,10 +6,16 @@ import type { WireResponse } from '../wire.types';
 
 interface WireFilingsListProps {
   data: WireResponse;
+  loading?: boolean;
 }
 
-export function WireFilingsList({ data }: WireFilingsListProps) {
+export function WireFilingsList({ data, loading = false }: WireFilingsListProps) {
   const { t } = useI18n();
+  const formatRegime = (regime: string) => {
+    const key = `regime.${regime}`;
+    const label = t(key);
+    return label === key ? regime.replace(/_/g, ' ') : label;
+  };
 
   return (
     <section
@@ -29,12 +35,27 @@ export function WireFilingsList({ data }: WireFilingsListProps) {
       </div>
 
       <div className="space-y-3">
-        {data.filings.length === 0 && <EmptyState message={t('common.empty')} compact />}
+        {loading && data.filings.length === 0 && (
+          <div className="space-y-3 animate-pulse" role="status" aria-label="Loading regulatory filings">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-lg border p-4 space-y-2"
+                style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="h-3.5 w-32 rounded" style={{ background: 'var(--bg-surface-hover)' }} />
+                <div className="h-4 w-3/4 rounded" style={{ background: 'var(--bg-surface-hover)' }} />
+                <div className="h-3 w-full rounded" style={{ background: 'var(--bg-surface-hover)' }} />
+              </div>
+            ))}
+          </div>
+        )}
+        {!loading && data.filings.length === 0 && <EmptyState message={t('common.empty')} compact />}
         {data.filings.map((f) => (
           <div key={f.id} className="rounded-lg border p-4 space-y-2" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
             <div className="flex items-center justify-between text-xs">
               <span className="font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
-                {f.regime} · {f.docCode}
+                {formatRegime(f.regime)} · {f.docCode}
               </span>
               <Link to={`/stocks/${f.shareClassFigi}`} className="font-mono-num font-bold hover:underline">
                 {f.primaryTicker} ({f.countryCode})

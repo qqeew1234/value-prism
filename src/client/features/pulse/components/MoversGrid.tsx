@@ -80,15 +80,15 @@ export function MoversGrid({ topGainers, topDecliners, topYielders, deepQuality 
                     to={`/stocks/${s.shareClassFigi}`}
                     className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs hover:opacity-85"
                   >
-                    <div className="min-w-0">
-                      <span className="font-mono-num font-bold mr-1.5" style={{ color: 'var(--accent-blue)' }}>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                      <span className="font-mono-num font-bold shrink-0" style={{ color: 'var(--accent-blue)' }}>
                         {s.primaryListing.localTicker}
                       </span>
-                      <span className="truncate" style={{ color: 'var(--ink-primary)' }}>
+                      <span className="truncate min-w-0" style={{ color: 'var(--ink-primary)' }}>
                         {s.name}
                       </span>
                     </div>
-                    <span className="font-mono-num font-bold shrink-0" style={{ color: card.metricColor }}>
+                    <span className="font-mono-num font-bold shrink-0 ml-2 whitespace-nowrap" style={{ color: card.metricColor }}>
                       {card.metric(s)}
                     </span>
                   </Link>

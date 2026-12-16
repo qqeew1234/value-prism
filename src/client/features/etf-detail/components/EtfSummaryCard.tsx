@@ -12,19 +12,22 @@ export function EtfSummaryCard({ etf }: EtfSummaryCardProps) {
   const { t } = useI18n();
   const pos = etf.dayChangePct >= 0;
 
+  const strategyKey = `strategy.${etf.strategyType}`;
+  const strategyLabel = t(strategyKey);
+
   return (
     <section
       className="rounded-xl border p-5 space-y-4"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1.5">
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+        <div className="space-y-1.5 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono-num text-sm font-bold px-2.5 py-0.5 rounded" style={{ background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' }}>
               {etf.ticker}
             </span>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full" style={{ background: 'var(--positive-soft)', color: 'var(--positive-ink)' }}>
-              {etf.strategyType.replace(/_/g, ' ')}
+            <span className="inline-flex items-center whitespace-nowrap text-xs font-semibold px-2.5 py-0.5 rounded-full" style={{ background: 'var(--positive-soft)', color: 'var(--positive-ink)' }}>
+              {strategyLabel === strategyKey ? etf.strategyType.replace(/_/g, ' ') : strategyLabel}
             </span>
             <span className="text-xs font-medium" style={{ color: 'var(--ink-muted)' }}>
               {etf.issuer} · {etf.rebalanceFreq}
@@ -38,8 +41,8 @@ export function EtfSummaryCard({ etf }: EtfSummaryCardProps) {
           </p>
         </div>
 
-        <div className="flex flex-col items-end gap-2">
-          <div className="text-right">
+        <div className="flex flex-col items-start md:items-end gap-2 shrink-0">
+          <div className="text-left md:text-right">
             <div className="font-mono-num text-3xl font-bold">${etf.priceUsd.toFixed(2)}</div>
             <div className="font-mono-num text-sm font-bold" style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}>
               {formatPct(etf.dayChangePct)}

@@ -35,19 +35,19 @@ export function StockHeader({
       className="rounded-xl border p-4 space-y-4"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
             <span className="font-mono-num text-xs font-bold px-2 py-0.5 rounded" style={{ background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' }}>
               {security.shareClassFigi}
             </span>
             <span className="text-xs font-semibold px-2 py-0.5 rounded" style={{ background: 'var(--bg-surface-subtle)', color: 'var(--ink-secondary)' }}>
-              {security.countryCode} · {security.gicsSector}
+              {security.countryCode} · {t(`sector.${security.gicsSector}`) === `sector.${security.gicsSector}` ? security.gicsSector : t(`sector.${security.gicsSector}`)}
             </span>
             {security.etfOverlapCount >= 3 && (
               <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full" style={{ background: 'var(--positive-soft)', color: 'var(--positive-ink)' }}>
                 <Award className="w-3.5 h-3.5" aria-hidden="true" />
-                Consensus Global Value ({security.etfOverlapCount}/7 ETFs)
+                {t('stock.consensusBadge')} ({security.etfOverlapCount}/7 ETFs)
               </span>
             )}
           </div>
@@ -66,7 +66,7 @@ export function StockHeader({
               }}
             >
               <Star className="w-3.5 h-3.5" fill={watchlisted ? 'currentColor' : 'none'} aria-hidden="true" />
-              {watchlisted ? 'Watched' : 'Watch'}
+              {watchlisted ? t('stock.watched') : t('stock.watch')}
             </button>
             <Link
               to={`/compare?figis=${encodeURIComponent(security.shareClassFigi)}`}
@@ -82,16 +82,16 @@ export function StockHeader({
             </Link>
           </div>
           <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
-            ISIN <span className="font-mono-num">{security.isin}</span> · {security.gicsIndustry} · Market Cap{' '}
+            ISIN <span className="font-mono-num">{security.isin}</span> · {security.gicsIndustry} · {t('stock.marketCap')}{' '}
             <span className="font-mono-num font-semibold">${security.marketCapUsdBillions.toFixed(1)}B</span>
           </p>
         </div>
 
-        <div className="text-right">
+        <div className="text-left md:text-right shrink-0">
           <div className="font-mono-num text-3xl font-bold" style={{ color: 'var(--ink-primary)' }}>
             {formatCurrencyValue(activeListing.lastPrice, activeListing.currency)}
           </div>
-          <div className="flex items-center justify-end gap-2 mt-1">
+          <div className="flex items-center justify-start md:justify-end gap-2 mt-1">
             <span
               className="font-mono-num text-sm font-bold"
               style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}
@@ -118,7 +118,7 @@ export function StockHeader({
       <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-semibold mr-1" style={{ color: 'var(--ink-muted)' }}>
-            Venues:
+            {t('stock.venues')}
           </span>
           {listings.map((l) => (
             <button
@@ -212,8 +212,8 @@ export function StockHeader({
             )}
           </div>
           <div className="flex items-center justify-between text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-            <span>Dividend {security.dividendYieldPct.toFixed(2)}%</span>
-            <span>Buyback {security.buybackYieldPct.toFixed(2)}%</span>
+            <span>{t('stock.dividend')} {security.dividendYieldPct.toFixed(2)}%</span>
+            <span>{t('stock.buyback')} {security.buybackYieldPct.toFixed(2)}%</span>
           </div>
         </div>
       </div>

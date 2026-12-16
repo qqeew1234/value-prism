@@ -53,15 +53,13 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
       variant === 'inline-compact' ? null : (
         <span
           className={
-            variant === 'inline'
-              ? 'font-mono-num text-[11px] hidden xl:inline'
-              : variant === 'inline-xs'
-                ? 'font-mono-num text-[10px]'
-                : 'font-mono-num text-[11px]'
+            variant === 'inline-xs'
+              ? 'font-mono-num text-[10px] hidden min-[1360px]:inline'
+              : 'font-mono-num text-[11px] hidden min-[1360px]:inline'
           }
           style={{ color: 'var(--ink-muted)' }}
         >
-          P/E {etf.weightedPe.toFixed(1)}x
+          {etf.weightedPe.toFixed(1)}x
         </span>
       );
     return (
@@ -70,10 +68,10 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
         to={`/etfs/${etf.ticker}`}
         className={
           variant === 'standalone'
-            ? 'inline-flex items-center gap-2 hover:opacity-80 transition-opacity'
+            ? 'inline-flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity'
             : variant === 'inline-compact'
-              ? 'inline-flex items-center gap-1.5 hover:opacity-75 transition-opacity'
-              : 'inline-flex items-center gap-1.5 hover:opacity-80 transition-opacity'
+              ? 'inline-flex items-center gap-1.5 shrink-0 hover:opacity-75 transition-opacity'
+              : 'inline-flex items-center gap-1.5 shrink-0 hover:opacity-80 transition-opacity'
         }
       >
         <span className="font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
@@ -96,10 +94,10 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
   if (variant === 'standalone') {
     return (
       <div
-        className="border-b overflow-x-auto"
+        className="border-b overflow-x-auto overflow-y-hidden scrollbar-none"
         style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-10 flex items-center gap-5 whitespace-nowrap text-xs">
+        <div className="max-w-[1560px] mx-auto px-3 sm:px-6 h-10 flex items-center gap-3 xl:gap-3.5 2xl:gap-5 whitespace-nowrap text-xs">
           {label}
           {items}
         </div>
@@ -109,7 +107,7 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
 
   if (variant === 'inline') {
     return (
-      <div className="flex items-center gap-4 overflow-x-auto whitespace-nowrap text-xs min-w-0">
+      <div className="flex items-center gap-3 xl:gap-3.5 overflow-x-auto overflow-y-hidden scrollbar-none whitespace-nowrap text-xs min-w-0">
         {label}
         {items}
       </div>
@@ -118,7 +116,7 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
 
   if (variant === 'inline-compact') {
     return (
-      <div className="hidden xl:flex items-center gap-4 overflow-x-auto whitespace-nowrap text-xs">
+      <div className="hidden xl:flex items-center gap-3.5 overflow-x-auto overflow-y-hidden scrollbar-none whitespace-nowrap text-xs">
         {label}
         {items}
       </div>
@@ -126,7 +124,7 @@ export function AnchorRibbon({ variant }: AnchorRibbonProps) {
   }
 
   return (
-    <div className="flex items-center gap-4 whitespace-nowrap text-xs min-w-0 overflow-x-auto">
+    <div className="flex items-center gap-3 xl:gap-3.5 whitespace-nowrap text-xs min-w-0 overflow-x-auto overflow-y-hidden scrollbar-none">
       {label}
       {items}
     </div>

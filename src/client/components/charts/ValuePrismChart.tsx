@@ -12,6 +12,7 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts';
 import { useTheme } from '@/client/lib/theme';
+import { useI18n } from '@/client/lib/i18n';
 import { formatPct } from '@/shared/currency';
 import { normalizeBarsToPctReturn } from '@/shared/analytics';
 import type { ChartEventMarker, DailyBar, NormalizedReturnPoint, SmaPoint } from '@/shared/types';
@@ -33,6 +34,11 @@ interface ValuePrismChartProps {
 const RANGES: Array<'1M' | '3M' | '6M' | '1Y'> = ['1M', '3M', '6M', '1Y'];
 const EMPTY_SMA: SmaPoint[] = [];
 const EMPTY_ETFS: string[] = [];
+
+function truncateMarkerText(text: string, maxLen = 14): string {
+  const trimmed = text.trim();
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen - 1)}…` : trimmed;
+}
 
 interface HoverLegend {
   open: number;
@@ -64,6 +70,7 @@ export function ValuePrismChart({
 }: ValuePrismChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { theme } = useTheme();
+  const { locale, t } = useI18n();
   const [chartMode, setChartMode] = useState<'candle' | 'area'>('candle');
   const [showSma20, setShowSma20] = useState(false);
   const [showSma50, setShowSma50] = useState(false);
@@ -90,9 +97,13 @@ export function ValuePrismChart({
     if (!el || bars.length === 0) return;
 
     const isDark = theme === 'dark';
+    const chartLocale = locale === 'ko' ? 'ko-KR' : 'en-US';
     const chart = createChart(el, {
       width: el.clientWidth,
       height: 360,
+      localization: {
+        locale: chartLocale,
+      },
       layout: {
         background: { type: ColorType.Solid, color: isDark ? '#111114' : '#FFFFFF' },
         textColor: isDark ? '#CBD5E1' : '#334155',
@@ -110,6 +121,7 @@ export function ValuePrismChart({
       timeScale: {
         borderColor: isDark ? '#2D3D55' : '#CBD5E1',
         timeVisible: false,
+        rightOffset: 8,
       },
       crosshair: {
         vertLine: { color: isDark ? '#60A5FA' : '#1D4ED8', width: 1, style: 2 },
@@ -231,7 +243,7 @@ export function ValuePrismChart({
           position: m.position,
           color: m.color,
           shape: m.shape,
-          text: m.text,
+          text: truncateMarkerText(m.text),
         }));
         createSeriesMarkers(primarySeries, v5Markers);
       }
@@ -258,6 +270,13 @@ export function ValuePrismChart({
     });
 
     chart.timeScale().fitContent();
+    const visibleRange = chart.timeScale().getVisibleLogicalRange();
+    if (visibleRange) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: visibleRange.from - 1.5,
+        to: visibleRange.to + (markers.length > 0 && !isBenchmarkMode ? 8 : 2),
+      });
+    }
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -272,7 +291,7 @@ export function ValuePrismChart({
       ro.disconnect();
       chart.remove();
     };
-  }, [bars, markers, theme, chartMode, showSma20, showSma50, sma20, sma50, isBenchmarkMode, benchmarkSeries]);
+  }, [bars, markers, theme, locale, chartMode, showSma20, showSma50, sma20, sma50, isBenchmarkMode, benchmarkSeries]);
 
   return (
     <div
@@ -289,7 +308,11 @@ export function ValuePrismChart({
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
-            <span>{isBenchmarkMode ? `Relative Return (%) vs ${benchmarkSeries?.etfTicker}` : `Price & Volume (${currency})`}</span>
+            <span>
+              {isBenchmarkMode
+                ? `${t('chart.relativeReturnVs')} ${benchmarkSeries?.etfTicker}`
+                : `${t('chart.priceVolume')} (${currency})`}
+            </span>
 
             {!isBenchmarkMode && (
               <>
@@ -309,7 +332,7 @@ export function ValuePrismChart({
                         color: chartMode === m ? 'var(--accent-blue)' : 'var(--ink-muted)',
                       }}
                     >
-                      {m}
+                      {t(`chart.${m}`)}
                     </button>
                   ))}
                 </div>
@@ -355,7 +378,7 @@ export function ValuePrismChart({
                   color: selectedBenchmarkEtf ? 'var(--accent-blue)' : 'var(--ink-secondary)',
                 }}
               >
-                <option value="">vs ETF: Off</option>
+                <option value="">{t('chart.vsEtfOff')}</option>
                 {(availableEtfs.length > 0 ? availableEtfs : ['IWVL', 'EFV', 'VTV', 'DFIV']).map((etf) => (
                   <option key={etf} value={etf}>
                     vs {etf} (%)
@@ -407,15 +430,15 @@ export function ValuePrismChart({
           <div className="flex items-center gap-3 font-sans">
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full" style={{ background: '#1D4ED8' }} />
-              Filings
+              {t('chart.filings')}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full" style={{ background: '#4338CA' }} />
-              Catalysts
+              {t('chart.catalysts')}
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-sm" style={{ background: '#15803D' }} />
-              ETF Rebal
+              {t('chart.etfRebal')}
             </span>
           </div>
         </div>

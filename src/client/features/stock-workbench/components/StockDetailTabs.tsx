@@ -15,25 +15,35 @@ interface StockDetailTabsProps {
 
 export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabChange }: StockDetailTabsProps) {
   const { t } = useI18n();
+  const formatRegime = (regime: string) => {
+    const key = `regime.${regime}`;
+    const label = t(key);
+    return label === key ? regime.replace(/_/g, ' ') : label;
+  };
+  const formatCatalyst = (catalystType: string) => {
+    const key = `catalyst.${catalystType}`;
+    const label = t(key);
+    return label === key ? catalystType.replace(/_/g, ' ') : label;
+  };
 
   return (
     <section
       className="rounded-xl border overflow-hidden"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)', boxShadow: 'var(--shadow-card)' }}
     >
-      <div className="flex border-b px-4 pt-3 gap-4 text-sm font-semibold" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="flex border-b px-4 pt-3 gap-4 text-sm font-semibold overflow-x-auto scrollbar-none" style={{ borderColor: 'var(--border-subtle)' }}>
         {(
           [
-            ['news', `Catalyst News (${news.length})`],
-            ['filings', `Primary Filings (${filings.length})`],
-            ['etfs', `Anchor ETF Weights (${etfHoldings.length})`],
+            ['news', `${t('stock.tabNews')} (${news.length})`],
+            ['filings', `${t('stock.tabFilings')} (${filings.length})`],
+            ['etfs', `${t('stock.tabEtfs')} (${etfHoldings.length})`],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
             onClick={() => onTabChange(id)}
-            className="pb-2.5 border-b-2 cursor-pointer transition-colors"
+            className="pb-2.5 border-b-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             style={{
               borderColor: activeTab === id ? 'var(--accent-blue)' : 'transparent',
               color: activeTab === id ? 'var(--accent-blue)' : 'var(--ink-muted)',
@@ -51,7 +61,7 @@ export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabCh
               <div key={n.id} className="space-y-1.5 pb-4 border-b last:border-b-0 last:pb-0" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase" style={{ color: 'var(--accent-blue)' }}>
-                    {n.catalystType.replace('_', ' ')}
+                    {formatCatalyst(n.catalystType)}
                   </span>
                   <AiProvenanceBadge provenance={n.aiProvenance} />
                 </div>
@@ -88,7 +98,7 @@ export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabCh
               <div key={f.id} className="rounded-lg border p-3.5 space-y-1.5" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono-num font-bold" style={{ color: 'var(--accent-blue)' }}>
-                    {f.regime} · {f.docCode}
+                    {formatRegime(f.regime)} · {f.docCode}
                   </span>
                   <span className="font-mono-num" style={{ color: 'var(--ink-muted)' }}>
                     {f.filedAt.slice(0, 10)}
@@ -104,7 +114,7 @@ export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabCh
                   style={{ color: 'var(--accent-blue)' }}
                 >
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                  Open Official Regulatory Filing
+                  {t('stock.openFiling')}
                 </a>
               </div>
             ))}
@@ -123,7 +133,7 @@ export function StockDetailTabs({ news, filings, etfHoldings, activeTab, onTabCh
               <div key={h.id} className="rounded-lg border p-3.5 flex items-center justify-between" style={{ background: 'var(--bg-surface-subtle)', borderColor: 'var(--border-subtle)' }}>
                 <div>
                   <div className="font-mono-num font-bold text-sm">{h.etfTicker}</div>
-                  <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>As of {h.asOfDate}</div>
+                  <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>{t('stock.asOf')} {h.asOfDate}</div>
                 </div>
                 <div className="text-right font-mono-num">
                   <div className="text-base font-bold" style={{ color: 'var(--accent-blue)' }}>{h.weightPct.toFixed(2)}%</div>

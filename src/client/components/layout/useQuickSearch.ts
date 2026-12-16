@@ -24,6 +24,7 @@ export function useQuickSearch() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRows, setSearchRows] = useState<QuickSearchRow[]>([]);
   const [searchEtfHits, setSearchEtfHits] = useState<SearchEtfHit[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeSearchIdx, setActiveSearchIdx] = useState(0);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -31,12 +32,14 @@ export function useQuickSearch() {
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
     setSearchQuery('');
+    setSearchLoading(false);
     searchTriggerRef.current?.focus();
   }, []);
 
   useEffect(() => {
     if (!searchOpen) return;
     const controller = new AbortController();
+    setSearchLoading(true);
     const timer = setTimeout(() => {
       fetchJson<{ hits?: QuickSearchRow[]; etfHits?: SearchEtfHit[] }>(
         `/api/search?q=${encodeURIComponent(searchQuery.trim())}&limit=12`,
@@ -47,12 +50,14 @@ export function useQuickSearch() {
           setSearchEtfHits(data.etfHits ?? []);
           setSearchError(null);
           setActiveSearchIdx(0);
+          setSearchLoading(false);
         })
         .catch((err: unknown) => {
           if (err instanceof Error && err.name === 'AbortError') return;
           setSearchRows([]);
           setSearchEtfHits([]);
           setSearchError(err instanceof Error ? err.message : 'Search failed.');
+          setSearchLoading(false);
         });
     }, 120);
     return () => {
@@ -98,6 +103,7 @@ export function useQuickSearch() {
     setSearchQuery,
     searchRows,
     searchEtfHits,
+    searchLoading,
     searchError,
     activeSearchIdx,
     setActiveSearchIdx,

@@ -58,41 +58,36 @@ export function KpiStatStrip({ topGainer, topDecliner, topYielder }: KpiStatStri
   return (
     <section aria-label={t('pulse.kpiSectionLabel')} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
       {/* KPI 1: Anchor ETF Breadth */}
-      <div className="rounded-xl border p-4 flex flex-col justify-between" style={cardStyle}>
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider" style={labelStyle}>
+      <div className="rounded-xl border p-4 flex flex-col justify-between gap-2" style={cardStyle}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider min-w-0 leading-tight" style={labelStyle}>
             {t('pulse.kpiBreadth')}
           </span>
           <span
-            className="text-[11px] font-mono-num font-bold px-2 py-0.5 rounded-full"
+            className="text-[11px] font-mono-num font-bold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap"
             style={{ background: 'var(--positive-soft)', color: 'var(--positive-ink)' }}
           >
             {etfs.length > 0 ? `${upCount}/7 ${t('pulse.kpiUp')}` : '—'}
           </span>
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
           {etfs.map((etf) => {
             const pos = etf.dayChangePct >= 0;
             return (
               <Link
                 key={etf.ticker}
                 to={`/etfs/${etf.ticker}`}
-                className="inline-flex items-center gap-1 hover:opacity-80"
+                title={`${etf.ticker} · $${etf.priceUsd.toFixed(2)} · ${formatPct(etf.dayChangePct)} · P/E ${etf.weightedPe.toFixed(1)}x`}
+                className="inline-flex items-center justify-between gap-1 hover:opacity-80 min-w-0"
               >
                 <span className="font-mono-num font-bold" style={{ color: 'var(--ink-primary)' }}>
                   {etf.ticker}
                 </span>
-                <span className="font-mono-num" style={{ color: 'var(--ink-secondary)' }}>
-                  ${etf.priceUsd.toFixed(2)}
-                </span>
                 <span
-                  className="font-mono-num font-semibold"
+                  className="font-mono-num font-semibold whitespace-nowrap"
                   style={{ color: pos ? 'var(--positive)' : 'var(--negative)' }}
                 >
                   {formatPct(etf.dayChangePct)}
-                </span>
-                <span className="font-mono-num text-[10px]" style={labelStyle}>
-                  {etf.weightedPe.toFixed(1)}x
                 </span>
               </Link>
             );
@@ -106,29 +101,39 @@ export function KpiStatStrip({ topGainer, topDecliner, topYielder }: KpiStatStri
           <Link
             key={leader.label}
             to={`/stocks/${leader.row.shareClassFigi}`}
-            className="rounded-xl border p-4 flex flex-col justify-between hover:opacity-90 transition-opacity"
+            className="rounded-xl border p-4 flex flex-col justify-between gap-2 hover:opacity-90 transition-opacity"
             style={cardStyle}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={labelStyle}>
+              <span className="text-[11px] font-bold uppercase tracking-wider min-w-0 leading-tight" style={labelStyle}>
                 {leader.label}
               </span>
               <span
-                className="font-mono-num text-xs font-bold px-2 py-0.5 rounded"
+                className="font-mono-num text-xs font-bold px-2 py-0.5 rounded shrink-0 whitespace-nowrap"
                 style={{ background: 'var(--accent-blue-soft)', color: 'var(--accent-blue)' }}
               >
                 {leader.row.primaryListing.localTicker} · {leader.row.countryCode}
               </span>
             </div>
-            <div className="mt-2 flex items-baseline justify-between gap-2">
-              <span className="text-sm font-bold truncate" style={{ color: 'var(--ink-primary)' }}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-sm font-bold truncate min-w-0" style={{ color: 'var(--ink-primary)' }}>
                 {leader.row.name}
               </span>
               <span
-                className="font-mono-num text-xl font-extrabold shrink-0"
+                className="font-mono-num text-xl font-extrabold shrink-0 whitespace-nowrap"
                 style={{ color: leader.metricColor }}
               >
                 {leader.metric}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}>
+              <span className="truncate">
+                {t(`sector.${leader.row.gicsSector}`) === `sector.${leader.row.gicsSector}`
+                  ? leader.row.gicsSector
+                  : t(`sector.${leader.row.gicsSector}`)}
+              </span>
+              <span className="font-mono-num shrink-0 whitespace-nowrap">
+                P/E {leader.row.fwdPe.toFixed(1)}x · F{leader.row.piotroskiFScore}/9
               </span>
             </div>
           </Link>

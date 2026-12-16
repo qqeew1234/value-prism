@@ -20,11 +20,11 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
   if (!factorPercentiles) return null;
 
   const axes = [
-    { label: 'Val', val: factorPercentiles.value },
-    { label: 'FCF', val: factorPercentiles.cashFlow },
-    { label: 'Qual', val: factorPercentiles.quality },
-    { label: 'Yield', val: factorPercentiles.shareholderReturn },
-    { label: 'ETF', val: factorPercentiles.etfConsensus },
+    { label: t('stock.radarAxisVal'), val: factorPercentiles.value },
+    { label: t('stock.radarAxisFcf'), val: factorPercentiles.cashFlow },
+    { label: t('stock.radarAxisQual'), val: factorPercentiles.quality },
+    { label: t('stock.radarAxisYield'), val: factorPercentiles.shareholderReturn },
+    { label: t('stock.radarAxisEtf'), val: factorPercentiles.etfConsensus },
   ];
   const cx = 90;
   const cy = 90;
@@ -46,7 +46,13 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
           {t('stock.factorRadar')}
         </h2>
         <span className="text-[11px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-          Percentile vs {factorPercentiles.scope === 'sector' ? security.gicsSector : 'Developed Universe'} (n={factorPercentiles.sampleSize}) · Impersonal Quantitative Metric
+          {t('stock.radarPercentileVs')}{' '}
+          {factorPercentiles.scope === 'sector'
+            ? t(`sector.${security.gicsSector}`) === `sector.${security.gicsSector}`
+              ? security.gicsSector
+              : t(`sector.${security.gicsSector}`)
+            : t('stock.radarUniverse')}{' '}
+          (n={factorPercentiles.sampleSize}) · {t('stock.radarImpersonal')}
         </span>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
@@ -90,11 +96,11 @@ export function FactorRadarCard({ security, factorPercentiles }: FactorRadarCard
         </div>
         <div className="md:col-span-8 space-y-2.5">
           {[
-            { label: 'Valuation (Fwd P/E · P/B)', val: factorPercentiles.value },
-            { label: 'Cash Flow (FCF Yield · EV/CFO)', val: factorPercentiles.cashFlow },
-            { label: 'Accounting Quality (Piotroski F-Score)', val: factorPercentiles.quality },
-            { label: 'Shareholder Return (Div + Buyback)', val: factorPercentiles.shareholderReturn },
-            { label: '7-ETF Consensus Overlap', val: factorPercentiles.etfConsensus },
+            { label: t('stock.radarFullVal'), val: factorPercentiles.value },
+            { label: t('stock.radarFullFcf'), val: factorPercentiles.cashFlow },
+            { label: t('stock.radarFullQual'), val: factorPercentiles.quality },
+            { label: t('stock.radarFullYield'), val: factorPercentiles.shareholderReturn },
+            { label: t('stock.radarFullEtf'), val: factorPercentiles.etfConsensus },
           ].map((axis) => (
             <div key={axis.label} className="space-y-1">
               <div className="flex justify-between text-xs">

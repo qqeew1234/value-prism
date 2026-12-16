@@ -70,13 +70,13 @@ export function ComparePicker({
       {figis.length < 4 && (
         <div className="relative max-w-md">
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg border" style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-default)' }}>
-            <Search className="w-4 h-4" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
+            <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
             <input
               type="text"
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
               placeholder={t('compare.addPlaceholder')}
-              className="flex-1 bg-transparent text-sm outline-none"
+              className="flex-1 min-w-0 bg-transparent text-sm outline-none"
               style={{ color: 'var(--ink-primary)' }}
             />
           </div>

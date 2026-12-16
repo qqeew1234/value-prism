@@ -105,7 +105,7 @@ export function HubMark({
 /** Dual-logo lockup used by the compare/stocks/etfs headers in Stitch. */
 export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
   return (
-    <div className="flex items-center gap-2 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]">
+    <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]">
       <a
         href="https://yunyun.page"
         aria-label="윤윤 서비스 허브로 이동"
@@ -126,11 +126,11 @@ export function BrandLockup({ theme }: { readonly theme: ThemeMode }) {
       <Link
         to="/"
         draggable={false}
-        className="flex items-center gap-2 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]"
+        className="flex items-center gap-1.5 sm:gap-3 min-w-0 select-none [-webkit-user-drag:none]"
       >
         <PrismMarkBlue className="block w-7 h-7 sm:w-8 sm:h-8 shrink-0 select-none [-webkit-user-drag:none]" />
         <span
-          className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap truncate"
+          className="text-[15px] sm:text-lg font-bold tracking-tight whitespace-nowrap"
           style={{ color: 'var(--ink-primary)' }}
         >
           Value Prism
@@ -166,13 +166,13 @@ export function HeaderUtilities({ chrome }: HeaderUtilitiesProps) {
   const tierTitle = 'Cycle demo session tier: Guest → Free (5/day) → Pro (50/day)';
 
   return (
-    <div className="flex items-center gap-2.5">
+    <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
       <button
         ref={searchTriggerRef}
         type="button"
         aria-haspopup="dialog"
         onClick={onOpenSearch}
-        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
+        className="inline-flex items-center gap-2 px-2 sm:px-3 py-1.5 rounded-lg border text-sm cursor-pointer whitespace-nowrap transition-colors"
         style={{
           background: 'var(--bg-surface-subtle)',
           borderColor: 'var(--border-default)',
@@ -196,18 +196,18 @@ export function HeaderUtilities({ chrome }: HeaderUtilitiesProps) {
       <button
         type="button"
         onClick={onCycleTier}
-        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
+        className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors hover:opacity-80"
         style={{ ...boxStyle, color: tierActive ? 'var(--accent-blue)' : 'var(--ink-secondary)' }}
         title={tierTitle}
       >
-        <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+        <UserCheck className="hidden sm:inline w-3.5 h-3.5" aria-hidden="true" />
         <span>{tierLabel}</span>
       </button>
       <button
         type="button"
         onClick={onToggleLocale}
         aria-label="Toggle UI language between English and Korean"
-        className="inline-flex items-center justify-center h-9 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
+        className="inline-flex items-center justify-center h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors"
         style={boxStyle}
       >
         <span>{locale === 'en' ? 'EN' : 'KO'}</span>
@@ -216,7 +216,7 @@ export function HeaderUtilities({ chrome }: HeaderUtilitiesProps) {
         type="button"
         onClick={onToggleTheme}
         aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
-        className="inline-flex items-center justify-center w-9 h-9 rounded-lg border cursor-pointer transition-colors"
+        className="inline-flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-lg border cursor-pointer transition-colors"
         style={boxStyle}
       >
         {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
@@ -242,14 +242,14 @@ export function TopNav({ chrome }: TopNavProps) {
       className="border-t"
       style={{ borderColor: 'var(--border-subtle)' }}
     >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-11 flex items-center gap-1 overflow-x-auto">
+      <div className="max-w-[1560px] mx-auto px-3 sm:px-6 h-11 flex items-center gap-1 overflow-x-auto overflow-y-hidden scrollbar-none">
         {chrome.navItems.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             title={label}
-            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-8 rounded-lg text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={({ isActive }) =>
               isActive ? activeStyle : { color: 'var(--ink-secondary)' }
             }
@@ -278,7 +278,7 @@ export function GlobalHeader({ chrome }: GlobalHeaderProps) {
       className="sticky top-0 z-40 border-b backdrop-blur-sm"
       style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
     >
-      <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+      <div className="max-w-[1560px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <BrandLockup theme={chrome.theme} />
         </div>
