@@ -218,24 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const variant = shellVariantFor(path);
   const shellStyle = { background: 'var(--bg-canvas)', color: 'var(--ink-primary)' } as const;
 
-  const routeTitle =
-    path === '/'
-      ? t('shell.pulseTitle')
-      : path.startsWith('/screener')
-        ? t('nav.screener')
-        : path.startsWith('/compare')
-          ? t('nav.compare')
-          : path.startsWith('/stocks/')
-            ? t('route.workbench')
-            : path.startsWith('/etfs')
-              ? t('nav.etfs')
-              : path.startsWith('/wire')
-                ? t('nav.wire')
-                : path.startsWith('/sync')
-                  ? t('nav.syncStatus')
-                  : 'Page Not Found';
-
-  const globalHeader = <GlobalHeader chrome={chrome} title={routeTitle} />;
+  const globalHeader = <GlobalHeader chrome={chrome} />;
 
   const authBanner = authError ? (
     <div

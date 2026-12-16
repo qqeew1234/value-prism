@@ -265,15 +265,14 @@ export function TopNav({ chrome }: TopNavProps) {
 
 export interface GlobalHeaderProps {
   readonly chrome: ShellChromeState;
-  readonly title: string;
 }
 
 /**
  * Global navigation bar (Pulse form) pinned sticky to the top on every route:
- * brand lockup + utilities row, then the top menu row. The page title stays
- * screen-reader-only.
+ * brand lockup + utilities row, then the top menu row. Each routed page owns
+ * its own `<h1>` inside `<main>`.
  */
-export function GlobalHeader({ chrome, title }: GlobalHeaderProps) {
+export function GlobalHeader({ chrome }: GlobalHeaderProps) {
   return (
     <header
       className="sticky top-0 z-40 border-b backdrop-blur-sm"
@@ -282,7 +281,6 @@ export function GlobalHeader({ chrome, title }: GlobalHeaderProps) {
       <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <BrandLockup theme={chrome.theme} />
-          <h1 className="sr-only">{title}</h1>
         </div>
         <HeaderUtilities chrome={chrome} />
       </div>
